@@ -2,7 +2,6 @@
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
-
 namespace GameHelper.RemoteObjects.Components
 {
     using System;
@@ -39,13 +38,6 @@ namespace GameHelper.RemoteObjects.Components
         }
 
         /// <inheritdoc />
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGuiHelper.IntPtrToImGui("Owner Address", this.OwnerEntityAddress);
-        }
-
-        /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
             var data = Core.Process.Handle.ReadMemory<ComponentHeader>(this.Address);
@@ -71,5 +63,7 @@ namespace GameHelper.RemoteObjects.Components
                 stats[(GameStats)newStat.key] = newStat.value;
             }
         }
+
+        internal IntPtr OwnerAddress => this.OwnerEntityAddress;
     }
 }

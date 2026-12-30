@@ -8,5 +8,7 @@ When updating upstream, preserve the changes in Overlay.cs and ImGuiRenderer.cs.
 
 The PoE1 project uses the supplied PoE2 fork with .NET 10 for Windows x64, ImGui.NET 1.91.6.1
 and SkiaSharp 4.159.0. The renderer releases its ImGui context and Direct3D
-references during disposal. Run the [texture tests](../../README.md#verify-the-net-10-build)
+references during disposal. The local `OnRenderStopped` hook runs in the render loop's
+`finally` block so the host can release its reader on the owning thread before shutdown.
+Run the [texture tests](../../README.md#verify-the-net-10-build)
 after changing the renderer, Radar map generation or HealthBars textures.

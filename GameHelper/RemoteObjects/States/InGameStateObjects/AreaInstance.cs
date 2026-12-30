@@ -7,7 +7,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using System;
     using System.Collections.Concurrent;
     using System.Collections.Generic;
-    using System.IO;
     using System.Numerics;
     using System.Threading;
     using System.Threading.Tasks;
@@ -20,7 +19,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using GameOffsets.Natives;
     using GameOffsets.Objects.Components;
     using GameOffsets.Objects.States.InGameState;
-    using ImGuiNET;
     using Utils;
 
     /// <summary>
@@ -30,15 +28,11 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     {
         private int uselesssEntities;
         private int totalEntityRemoved;
-        private string entityIdFilter;
-        private string entityPathFilter;
-        private Rarity entityRarityFilter;
-        private byte filterBy;
 
         private StdVector environmentPtr;
         private readonly List<int> environments;
         private readonly Dictionary<int, int> areaStats = new();
-        private int areaStatsFrame = -1;
+        private long areaStatsFrame = -1;
 
         /// <summary>
         ///     Initializes a new instance of the <see cref="AreaInstance" /> class.
@@ -47,10 +41,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         internal AreaInstance(IntPtr address)
             : base(address)
         {
-            this.entityIdFilter = string.Empty;
-            this.entityPathFilter = string.Empty;
-            this.entityRarityFilter = Rarity.Normal;
-            this.filterBy = 0;
 
             this.environmentPtr = default;
             this.environments = new();
@@ -116,6 +106,9 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         /// </summary>
         public int NetworkBubbleEntityCount { get; private set; }
 
+        /// <summary>Expected number of awake entries before filtering, or zero when unavailable.</summary>
+        public int ExpectedEntityCount { get; private set; }
+
         /// <summary>
         ///     Gets the total number of useless entities in the gamehelper cache that are in the network bubble.
         /// </summary>
@@ -153,9 +146,9 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         {
             get
             {
-                if (ImGui.GetFrameCount() != this.areaStatsFrame)
+                if (Core.FrameId != this.areaStatsFrame)
                 {
-                    this.areaStatsFrame = ImGui.GetFrameCount();
+                    this.areaStatsFrame = Core.FrameId;
                     this.areaStats.Clear();
                     if (this.Address != IntPtr.Zero)
                     {
@@ -177,69 +170,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
         }
 
-        /// <summary>
-        ///     Converts the <see cref="AreaInstance" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            if (ImGui.TreeNode("Environment Info"))
-            {
-                ImGuiHelper.IntPtrToImGui("Address", this.environmentPtr.First);
-                if (ImGui.TreeNode($"All Environments ({this.environments.Count})###AllEnvironments"))
-                {
-                    for (var i = 0; i < this.environments.Count; i++)
-                    {
-                        if (ImGui.Selectable($"{this.environments[i]}"))
-                        {
-                            ImGui.SetClipboardText($"{this.environments[i]}");
-                        }
-                    }
-
-                    ImGui.TreePop();
-                }
-
-                foreach (var eCache in this.EntityCaches)
-                {
-                    eCache.ToImGui();
-                }
-
-                ImGui.TreePop();
-            }
-
-            ImGui.Text($"Area Hash: {this.AreaHash}");
-            ImGui.Text($"Monster Level: {this.CurrentAreaLevel}");
-            ImGui.Text($"Area stats: {this.AreaStats.Count}");
-            if (ImGui.TreeNode("Terrain Metadata"))
-            {
-                ImGui.Text($"Total Tiles: {this.TerrainMetadata.TotalTiles}");
-                ImGui.Text($"Tiles Data Pointer: {this.TerrainMetadata.TileDetailsPtr}");
-                ImGui.Text($"Tiles Height Multiplier: {this.TerrainMetadata.TileHeightMultiplier}");
-                ImGui.Text($"Grid Walkable Data: {this.TerrainMetadata.GridWalkableData}");
-                ImGui.Text($"Grid Landscape Data: {this.TerrainMetadata.GridLandscapeData}");
-                ImGui.Text($"Data Bytes Per Row (for Walkable/Landscape Data): {this.TerrainMetadata.BytesPerRow}");
-                ImGui.TreePop();
-            }
-
-            if (this.Player.TryGetComponent<Render>(out var pPos))
-            {
-                var y = (int)pPos.GridPosition.Y;
-                var x = (int)pPos.GridPosition.X;
-                if (y < this.GridHeightData.Length)
-                {
-                    if (x < this.GridHeightData[0].Length)
-                    {
-                        ImGui.Text($"Player Pos (y:{y / TileStructure.TileToGridConversion}, x:{x / TileStructure.TileToGridConversion}) to Terrain Height: " +
-                                   $"{this.GridHeightData[y][x]}");
-                    }
-                }
-            }
-
-            ImGui.Text($"Total Entity Removed Per Area: {this.totalEntityRemoved}");
-            ImGui.Text($"Entities in network bubble: {this.NetworkBubbleEntityCount}");
-            this.EntitiesWidget("Awake", this.AwakeEntities);
-        }
-
         /// <inheritdoc />
         protected override void CleanUpData()
         {
@@ -256,6 +186,12 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             {
                 this.Cleanup(true);
                 this.TerrainMetadata = data.TerrainMetadata;
+                var tiles = this.TerrainMetadata.TotalTiles;
+                if (tiles.X is <= 0 or > 2048 || tiles.Y is <= 0 or > 2048 ||
+                    tiles.X * tiles.Y * TileStructure.TileToGridConversion * TileStructure.TileToGridConversion > 64L * 1024 * 1024)
+                {
+                    this.TerrainMetadata = default;
+                }
                 this.CurrentAreaLevel = data.CurrentAreaLevel;
                 this.AreaHash = $"{data.CurrentAreaHash:X}";
                 this.GridWalkableData = reader.ReadStdVector<byte>(
@@ -267,7 +203,8 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             this.UpdateEnvironmentAndCaches(data.Environments);
             this.ServerDataObject.Address = data.PlayerInfo.ServerDataPtr;
             this.Player.Address = data.PlayerInfo.LocalPlayerPtr;
-            this.UpdateEntities(data.Entities.AwakeEntities, this.AwakeEntities, true);
+            this.ExpectedEntityCount = data.Entities.AwakeEntities.Size;
+            this.EntitySnapshotComplete = this.UpdateEntities(in data, this.AwakeEntities, true);
         }
 
         private void UpdateEnvironmentAndCaches(StdVector environments)
@@ -300,8 +237,67 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
         }
 
-        private void UpdateEntities(
-            StdMap ePtr,
+        // The native tree may rotate during a parallel read. EntityNodeKey equality uses only
+        // the ID, so two callbacks for that ID would mutate the same cached component objects.
+        internal sealed class EntityVisits
+        {
+            internal ConcurrentDictionary<EntityNodeKey, EntityNodeValue> Nodes { get; } = new();
+            private int invalid;
+
+            internal bool TryVisit(EntityNodeKey key, EntityNodeValue value)
+            {
+                if (value.EntityPtr != IntPtr.Zero && this.Nodes.TryAdd(key, value))
+                    return true;
+
+                Interlocked.Exchange(ref this.invalid, 1);
+                return false;
+            }
+
+            internal bool IsComplete(int expected) =>
+                Volatile.Read(ref this.invalid) == 0 && expected > 0 && this.Nodes.Count == expected;
+        }
+
+        // A tree can change while the player is moving. Discard the failed copy in full.
+        // Only two new, complete traversals of the same stable list may replace it.
+        internal static bool TryRecoverEntities(AreaInstanceOffsets original,
+            Func<AreaInstanceOffsets> readArea, Func<StdMap, EntityVisits> copy, out EntityVisits result)
+        {
+            result = null;
+            var tree = original.Entities.AwakeEntities;
+            if (original.CurrentAreaHash == 0 || original.PlayerInfo.LocalPlayerPtr <= 0 ||
+                original.PlayerInfo.ServerDataPtr <= 0 || tree.Head <= 0 || tree.Size is <= 0 or > 100000)
+                return false;
+
+            bool SameOwner(AreaInstanceOffsets sample) =>
+                sample.CurrentAreaHash == original.CurrentAreaHash &&
+                sample.PlayerInfo.LocalPlayerPtr == original.PlayerInfo.LocalPlayerPtr &&
+                sample.PlayerInfo.ServerDataPtr == original.PlayerInfo.ServerDataPtr &&
+                sample.Entities.AwakeEntities.Head == tree.Head;
+
+            var start = readArea();
+            var fresh = start.Entities.AwakeEntities;
+            if (!SameOwner(start) || fresh.Size is <= 0 or > 100000) return false;
+            var first = copy(fresh);
+            if (!first.IsComplete(fresh.Size)) return false;
+
+            var middle = readArea();
+            if (!SameOwner(middle) || middle.Entities.AwakeEntities.Size != fresh.Size) return false;
+            var second = copy(fresh);
+            if (!second.IsComplete(fresh.Size)) return false;
+            foreach (var (key, value) in first.Nodes)
+                if (!second.Nodes.TryGetValue(key, out var other) || other.EntityPtr != value.EntityPtr)
+                    return false;
+
+            var end = readArea();
+            if (!SameOwner(end) || end.Entities.AwakeEntities.Size != fresh.Size) return false;
+            result = second;
+            return true;
+        }
+
+        internal bool EntitySnapshotComplete { get; private set; }
+
+        private bool UpdateEntities(
+            in AreaInstanceOffsets area,
             ConcurrentDictionary<EntityNodeKey, Entity> data,
             bool addToCache)
         {
@@ -312,7 +308,25 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 (areaDetails.IsHideout || areaDetails.IsTown))
             {
                 this.NetworkBubbleEntityCount = 0;
-                return;
+                return true;
+            }
+
+            // Finish validating the native tree before touching any cached entity.
+            EntityVisits Copy(StdMap tree)
+            {
+                var snapshot = new EntityVisits();
+                reader.ReadStdMap<EntityNodeKey, EntityNodeValue>(tree, 100000, false, snapshot.TryVisit);
+                return snapshot;
+            }
+
+            var visits = Copy(area.Entities.AwakeEntities);
+            if (!visits.IsComplete(this.ExpectedEntityCount))
+            {
+                var address = this.Address;
+                AreaInstanceOffsets ReadArea() => address == this.Address &&
+                    reader.TryReadMemory(address, out AreaInstanceOffsets sample) ? sample : default;
+                if (!TryRecoverEntities(area, ReadArea, Copy, out visits)) return false;
+                this.ExpectedEntityCount = visits.Nodes.Count;
             }
 
             this.uselesssEntities = 0;
@@ -348,11 +362,14 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 kv.Value.IsValid = false;
             });
 
-            this.NetworkBubbleEntityCount = reader.ReadStdMap<EntityNodeKey, EntityNodeValue>(ePtr, 100000, dc == false, (key, value) =>
+            var options = new ParallelOptions { MaxDegreeOfParallelism = Core.GHSettings.EntityReaderMaxDegreeOfParallelism };
+            Parallel.ForEach(visits.Nodes, options, entry =>
             {
+                var (key, value) = entry;
+
                 if (!Core.GHSettings.ProcessAllRenderableEntities && !EntityFilter.IgnoreVisualsAndDecorations(key))
                 {
-                    return false;
+                    return;
                 }
 
                 if (data.TryGetValue(key, out var entity))
@@ -377,8 +394,10 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 }
 
                 entity?.UpdateNearby(this.Player);
-                return true; 
             });
+
+            this.NetworkBubbleEntityCount = dc ? 0 : this.ExpectedEntityCount;
+            return true;
         }
 
         private Dictionary<string, List<Vector2>> GetTgtFileData()
@@ -587,158 +606,13 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 this.AreaHash = string.Empty;
                 this.ServerDataObject.Address = IntPtr.Zero;
                 this.Player.Address = IntPtr.Zero;
+                this.EntitySnapshotComplete = false;
+                this.ExpectedEntityCount = 0;
                 this.NetworkBubbleEntityCount = 0;
                 this.TerrainMetadata = default;
                 this.GridHeightData = Array.Empty<float[]>();
                 this.GridWalkableData = Array.Empty<byte>();
                 this.TgtTilesLocations.Clear();
-            }
-        }
-
-        private void EntitiesWidget(string label, ConcurrentDictionary<EntityNodeKey, Entity> data)
-        {
-            if (ImGui.TreeNode($"{label} Entities ({data.Count})###${label} Entities"))
-            {
-                if (ImGui.RadioButton("Filter by Id           ", this.filterBy == 0))
-                {
-                    this.filterBy = 0;
-                }
-
-                ImGui.SameLine();
-                if (ImGui.RadioButton("Filter by Path           ", this.filterBy == 1))
-                {
-                    this.filterBy = 1;
-                }
-
-                ImGui.SameLine();
-                if (ImGui.RadioButton("Filter by Rarity", this.filterBy == 2))
-                {
-                    this.filterBy = 2;
-                }
-
-                switch (this.filterBy)
-                {
-                    case 0:
-                        ImGui.InputText("Entity Id Filter", ref this.entityIdFilter, 10, ImGuiInputTextFlags.CharsDecimal);
-                        break;
-                    case 1:
-                        ImGui.InputText("Entity Path Filter", ref this.entityPathFilter, 100);
-                        break;
-                    case 2:
-                        ImGuiHelper.EnumComboBox("Entity Rarity Filter", ref this.entityRarityFilter);
-                        break;
-                    default:
-                        break;
-                }
-
-                foreach (var entity in data)
-                {
-                    switch (this.filterBy)
-                    {
-                        case 0:
-                            if (!(string.IsNullOrEmpty(this.entityIdFilter) ||
-                                $"{entity.Key.id}".Contains(this.entityIdFilter)))
-                            {
-                                continue;
-                            }
-
-                            break;
-                        case 1:
-                            if (!(string.IsNullOrEmpty(this.entityPathFilter) ||
-                                entity.Value.Path.ToLower().Contains(this.entityPathFilter.ToLower())))
-                            {
-                                continue;
-                            }
-
-                            break;
-                        case 2:
-                            if (!(entity.Value.TryGetComponent(out ObjectMagicProperties omp) &&
-                                omp.Rarity == this.entityRarityFilter))
-                            {
-                                continue;
-                            }
-
-                            break;
-                        default:
-                            break;
-                    }
-
-                    var isClicked = ImGui.TreeNode($"{entity.Value.Id} {entity.Value.Path}");
-                    ImGui.SameLine();
-                    if (ImGui.SmallButton($"dump##{entity.Key}"))
-                    {
-                        var filename = entity.Value.Path.Replace("/", "_") + ".txt";
-                        var contentToWrite = "============Path============\n";
-                        contentToWrite += entity.Value.Path + "\n";
-                        contentToWrite += "============OMP Mods========\n";
-                        if (entity.Value.TryGetComponent<ObjectMagicProperties>(out var omp))
-                        {
-                            foreach (var (name, _) in omp.Mods)
-                            {
-                                contentToWrite += name + "\n";
-                            }
-
-                            contentToWrite += "==========Mods Stats============\n";
-                            foreach (var stat in omp.ModStats)
-                            {
-                                contentToWrite += $"{stat.Key}: {stat.Value}\n";
-                            }
-                        }
-
-                        contentToWrite += "============BUFF===========\n";
-                        if (entity.Value.TryGetComponent<Buffs>(out var buf))
-                        {
-                            foreach (var se in buf.StatusEffects)
-                            {
-                                contentToWrite += se.Key + "\n";
-                            }
-                        }
-
-                        contentToWrite += "=========Component List====\n";
-                        foreach (var compName in entity.Value.GetComponentNames())
-                        {
-                            contentToWrite += compName + "\n";
-                        }
-
-                        contentToWrite += "==========Stats Component============\n";
-                        if (entity.Value.TryGetComponent<Stats>(out var stats))
-                        {
-                            foreach (var stat in stats.AllStats)
-                            {
-                                contentToWrite += $"{stat.Key}: {stat.Value}\n";
-                            }
-                        }
-
-                        contentToWrite += "===========================\n";
-                        Directory.CreateDirectory("entity_dumps");
-                        File.AppendAllText(Path.Join("entity_dumps", filename), contentToWrite);
-                    }
-
-                    ImGuiHelper.ToolTip("Dump entity mods and buffs to file (if they exists).");
-                    if (isClicked)
-                    {
-                        entity.Value.ToImGui();
-                        ImGui.TreePop();
-                    }
-
-                    if (entity.Value.IsValid &&
-                        entity.Value.TryGetComponent<Render>(out var eRender))
-                    {
-                        switch (this.filterBy)
-                        {
-                            case 0:
-                                ImGuiHelper.DrawText(eRender.WorldPosition, $"ID: {entity.Key.id}");
-                                break;
-                            case 1:
-                                ImGuiHelper.DrawText(eRender.WorldPosition, $"Path: {entity.Value.Path}");
-                                break;
-                            default:
-                                break;
-                        }
-                    }
-                }
-
-                ImGui.TreePop();
             }
         }
 
@@ -749,9 +623,13 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 yield return new Wait(GameHelperEvents.PerFrameDataUpdate);
                 if (this.Address != IntPtr.Zero)
                 {
-                    this.UpdateData(false);
+                    ReaderSession.Updates.Refresh(this, this.UpdateData);
                 }
             }
         }
+
+        internal IntPtr EnvironmentAddress => this.environmentPtr.First;
+        internal IReadOnlyList<int> Environments => this.environments;
+        internal int TotalEntityRemoved => this.totalEntityRemoved;
     }
 }

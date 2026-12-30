@@ -6,7 +6,6 @@ namespace GameHelper.RemoteObjects.Components
 {
     using System;
     using GameOffsets.Objects.Components;
-    using ImGuiNET;
 
     /// <summary>
     ///     The <see cref="Targetable" /> component in the entity.
@@ -28,17 +27,6 @@ namespace GameHelper.RemoteObjects.Components
         /// </summary>
         public bool IsTargetable { get; private set; } = false;
 
-        /// <summary>
-        ///     Converts the <see cref="Targetable" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Targetable Flag: {Convert.ToString(this.targetableFlag, 2),8}");
-            ImGui.Text($"Hidden Flag: {Convert.ToString(this.hiddenFlag, 2),8}");
-            ImGui.Text($"Is Targetable {this.IsTargetable}");
-        }
-
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
@@ -49,5 +37,8 @@ namespace GameHelper.RemoteObjects.Components
             this.hiddenFlag = data.HiddenFlag;
             this.IsTargetable = TargetableHelper.IsTargetable(data.TargetableFlag);
         }
+
+        internal uint TargetableFlag => this.targetableFlag;
+        internal uint HiddenFlag => this.hiddenFlag;
     }
 }

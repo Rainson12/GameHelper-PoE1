@@ -2,13 +2,11 @@
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
-
 namespace GameHelper.RemoteObjects.Components
 {
     using System;
     using GameOffsets.Objects.Components;
     using GameOffsets.Objects.States.InGameState;
-    using ImGuiNET;
 
     /// <summary>
     ///     The <see cref="Animated" /> component in the entity.
@@ -31,16 +29,6 @@ namespace GameHelper.RemoteObjects.Components
         ///     Gets the Id of the animated entity.
         /// </summary>
         public uint Id { get; private set; }
-
-        /// <summary>
-        ///     Converts to <see cref="Animated"/> class data to Imgui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Path: {this.Path}");
-            ImGui.Text($"Id: {this.Id}");
-        }
 
         /// <inheritdoc/>
         protected override void UpdateData(bool hasAddressChanged)

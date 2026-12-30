@@ -4,7 +4,6 @@ namespace GameHelper.RemoteObjects.UiElement
     using System.Collections.Generic;
     using GameHelper.Cache;
     using GameOffsets.Objects.UiElement;
-    using ImGuiNET;
 
     /// <summary>
     ///     Reads a card in the Augury selection window.
@@ -40,17 +39,6 @@ namespace GameHelper.RemoteObjects.UiElement
 
             var id = reader.ReadUnicodeString(reader.ReadMemory<AuguryCardsDatOffsets>(data.CardDatRow).IdPtr);
             return id.Length >= 3 && id.Length <= 40 && IsPlainId(id);
-        }
-
-        /// <inheritdoc />
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Fate: {this.CardName} ({this.CardId}), Tier {this.Tier}");
-            foreach (var reward in this.Rewards)
-            {
-                ImGui.Text($"  {reward.Id} (set {reward.ComboSize}): {reward.Description}");
-            }
         }
 
         /// <inheritdoc />

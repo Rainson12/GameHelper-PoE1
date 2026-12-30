@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <!-- Hosts may reference this project without listing GameOffsets in their solution. -->
+    <ShouldUnsetParentConfigurationAndPlatform>false</ShouldUnsetParentConfigurationAndPlatform>
+    <RootNamespace>GameHelper</RootNamespace>
+    <Description>Read-only PoE1 state reader for headless applications.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="GameHelper" />
+    <InternalsVisibleTo Include="ReaderTests" />
+    <PackageReference Include="Coroutine" Version="2.1.5" />
+    <PackageReference Include="ProcessMemoryUtilities.Net" Version="1.3.4" />
+    <ProjectReference Include="..\GameOffsets\GameOffsets.csproj" />
+  </ItemGroup>
+
+  <!-- The reader owns these sources. The desktop project references this assembly and excludes them. -->
+  <ItemGroup>
+    <Compile Include="..\GameHelper\GameProcess.cs;..\GameHelper\Settings\ReaderSettings.cs;
+                      ..\GameHelper\Cache\**\*.cs;..\GameHelper\CoroutineEvents\**\*.cs;
+                      ..\GameHelper\RemoteEnums\**\*.cs;..\GameHelper\RemoteObjects\**\*.cs;
+                      ..\GameHelper\Utils\MathHelper.cs;..\GameHelper\Utils\PatternFinder.cs;
+                      ..\GameHelper\Utils\SafeMemoryHandle.cs" />
+  </ItemGroup>
+</Project>

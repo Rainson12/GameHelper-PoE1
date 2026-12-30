@@ -28,18 +28,12 @@ namespace GameHelper.RemoteObjects.Components
             : base(address) { }
 
         /// <inheritdoc/>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGuiHelper.StatsWidget(this.AllStats, "Entity Stats");
-        }
-
-        /// <inheritdoc/>
         protected override void UpdateData(bool hasAddressChanged)
         {
             var reader = Core.Process.Handle;
             var data = reader.ReadMemory<StatsOffsets>(this.Address);
             this.OwnerEntityAddress = data.Header.EntityPtr;
+            this.AllStats.Clear();
             if (data.StatsDataPtr != IntPtr.Zero)
             {
                 var data2 = reader.ReadMemory<StatsStructInternal>(data.StatsDataPtr);

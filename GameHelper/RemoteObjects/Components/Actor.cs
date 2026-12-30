@@ -9,7 +9,6 @@ namespace GameHelper.RemoteObjects.Components
     using GameHelper.Utils;
     using GameOffsets.Objects.Components;
     using GameOffsets.Objects.FilesStructures;
-    using ImGuiNET;
     using RemoteEnums;
 
     /// <summary>
@@ -48,114 +47,6 @@ namespace GameHelper.RemoteObjects.Components
         /// </summary>
         public int[] DeployedEntities { get; private set; } = new int[256];
 
-        /// <summary>
-        ///     Converts the <see cref="Actor" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"AnimationId: {(int)this.Animation}, Animation: {this.Animation}");
-            if (ImGui.TreeNode("Vaal Souls"))
-            {
-                foreach(var (skillNamePtr, skillDetails) in this.ActiveSkillsVaalSouls)
-                {
-                    if (ImGui.TreeNode($"{skillNamePtr.ToInt64():X}"))
-                    {
-                        ImGui.Text($"Required Souls: {skillDetails.RequiredSouls}");
-                        ImGui.Text($"Current Souls: {skillDetails.CurrentSouls}");
-                        ImGui.TreePop();
-                    }
-                }
-
-                ImGui.TreePop();
-            }
-
-            if (ImGui.TreeNode("Cooldowns"))
-            {
-                foreach(var (skillId, skillDetails) in this.ActiveSkillCooldowns)
-                {
-                    if (ImGui.TreeNode($"{skillId:X}"))
-                    {
-                        ImGui.Text($"Active Skill Id: {skillDetails.ActiveSkillsDatId}");
-                        ImGuiHelper.IntPtrToImGui(
-                            $"Cooldowns Vector (Length {skillDetails.TotalActiveCooldowns()})",
-                            skillDetails.CooldownsList.First);
-                        ImGui.Text($"Max Uses: {skillDetails.MaxUses}");
-                        ImGui.Text($"Total Cooldown Time (ms): {skillDetails.TotalCooldownTimeInMs}");
-                        ImGui.TreePop();
-                    }
-                }
-
-                ImGui.TreePop();
-            }
-
-            if (ImGui.TreeNode("Active Skills"))
-            {
-                foreach (var (skillname, skilldetails) in this.ActiveSkills)
-                {
-                    if (ImGui.TreeNode($"{skillname}"))
-                    {
-                        ImGui.Text($"Use Stage: {skilldetails.UseStage}");
-                        ImGui.Text($"Cast Type: {skilldetails.CastType}");
-                        ImGui.Text($"Skill UnknownIdAndEquipmentInfo: {skilldetails.UnknownIdAndEquipmentInfo:X}");
-                        MiscHelper.ActiveSkillGemDataParser(
-                            skilldetails.UnknownIdAndEquipmentInfo,
-                            out var iue,
-                            out var iu,
-                            out var si,
-                            out var li,
-                            out var inv,
-                            out var uid);
-                        ImGui.Text($"Can skill be on player item: {iue}");
-                        ImGui.Text($"Not sure what this does (something related to vaal skill): {iu}");
-                        ImGui.Text($"Skill Gem link Number: {li}");
-                        ImGui.Text($"Skill Gem socket Number: {si}");
-                        ImGui.Text($"Skill Gem Inventory Slot: {(InventoryName)inv}");
-                        ImGui.Text($"Skill Gem Name Hash: {uid:X}");
-                        ImGuiHelper.IntPtrToImGui("Granted Effects Per Level Ptr", skilldetails.GrantedEffectsPerLevelDatRow);
-                        ImGuiHelper.IntPtrToImGui($"Active Skills Ptr", skilldetails.ActiveSkillsDatPtr);
-                        ImGuiHelper.IntPtrToImGui("Granted Effect Stat Sets Per Level Ptr", skilldetails.GrantedEffectStatSetsPerLevelDatRow);
-                        ImGui.Text($"Can be used with weapons: {skilldetails.CanBeUsedWithWeapon}");
-                        ImGui.Text($"Can not be used: {skilldetails.CannotBeUsed}");
-                        ImGui.Text($"Current Vaal Soul (-1 if not vaal skill): {skilldetails.CurrentVaalSouls}");
-                        ImGui.Text($"Unknown0: {skilldetails.UnknownByte0}");
-                        ImGui.Text($"Unknown1: {skilldetails.UnknownByte1}");
-                        ImGui.Text($"Total Uses: {skilldetails.TotalUses}");
-                        //ImGui.Text($"Cooldown Time (ms): {skilldetails.TotalCooldownTimeInMs}");
-                        //ImGui.Text($"Souls per use: {skilldetails.SoulsPerUse}");
-                        //ImGui.Text($"Total Vaal Uses: {skilldetails.TotalVaalUses}");
-                        ImGui.TreePop();
-                    }
-                }
-
-                ImGui.TreePop();
-            }
-
-            if (ImGui.TreeNode("Can use skills"))
-            {
-                foreach (var skill in this.IsSkillUsable)
-                {
-                    ImGui.Text($"Skill {skill} can be used.");
-                }
-
-                ImGui.TreePop();
-            }
-
-            if (ImGui.TreeNode("Deployed Objects"))
-            {
-                ImGui.Text("Please throw mines, totem, minons, traps, etc to populate the data over here.");
-                for (var i = 0; i < this.DeployedEntities.Length; i++)
-                {
-                    if (this.DeployedEntities[i] > 0)
-                    {
-                        ImGui.Text($"Object Type: {i}, Total Count: {this.DeployedEntities[i]}");
-                    }
-                }
-
-                ImGui.TreePop();
-            }
-        }
-
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
@@ -164,6 +55,9 @@ namespace GameHelper.RemoteObjects.Components
             this.OwnerEntityAddress = data.Header.EntityPtr;
             this.Animation = (Animation)data.AnimationId;
             this.IsSkillUsable.Clear();
+            this.ActiveSkills.Clear();
+            this.ActiveSkillsVaalSouls.Clear();
+            this.ActiveSkillCooldowns.Clear();
             var skillsvaalsouls = reader.ReadStdVector<VaalSoulStructure>(data.VaalSoulsPtr);
             for (var i = 0; i < skillsvaalsouls.Length; i++)
             {
@@ -214,10 +108,7 @@ namespace GameHelper.RemoteObjects.Components
                     }
 
                     this.ActiveSkills[name] = skillDetails;
-                    if (cannotbeused)
-                    {
-                    }
-                    else
+                    if (!cannotbeused)
                     {
                         this.IsSkillUsable.Add(name);
                     }
@@ -234,5 +125,8 @@ namespace GameHelper.RemoteObjects.Components
                 }
             }
         }
+
+        internal IReadOnlyDictionary<IntPtr, VaalSoulStructure> VaalSouls => this.ActiveSkillsVaalSouls;
+        internal IReadOnlyDictionary<uint, ActiveSkillCooldown> Cooldowns => this.ActiveSkillCooldowns;
     }
 }

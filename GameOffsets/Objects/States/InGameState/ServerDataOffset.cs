@@ -8,6 +8,9 @@ namespace GameOffsets.Objects.States.InGameState
     public struct ServerDataStructure
     {
         public const int SKIP = 0xAD00; // for reducing struct size.
+        // Keyboard HUD on the verified PoE1 build. The array consists of 13 little-endian ushort actor keys.
+        public const int SkillBarOffset = 0xCC50;
+        public const int SkillSlotCount = 13;
         [FieldOffset(0xCE70 - SKIP)] public StdVector PlayerInventories; // InventoryArrayStruct
     }
 

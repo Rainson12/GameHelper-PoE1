@@ -8,8 +8,6 @@ namespace GameHelper.RemoteObjects.UiElement
     using System.Numerics;
     using GameHelper.Cache;
     using GameOffsets.Objects.UiElement;
-    using ImGuiNET;
-    using Ui;
     using Utils;
 
     /// <summary>
@@ -18,7 +16,6 @@ namespace GameHelper.RemoteObjects.UiElement
     public class UiElementBase : RemoteObjectBase
     {
         private Vector2 positionModifier;
-        private bool show;
         private IntPtr[] childrenAddresses;
         private uint flags; // IsVisible and ShouldModifyPostion information
         private float localScaleMultiplier;
@@ -132,44 +129,10 @@ namespace GameHelper.RemoteObjects.UiElement
             }
         }
 
-        /// <summary>
-        ///     Converts the <see cref="UiElementBase" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            ImGui.Checkbox("Show", ref this.show);
-            ImGui.SameLine();
-            if (ImGui.Button("Explore"))
-            {
-                GameUiExplorer.AddUiElement(this);
-            }
-
-            base.ToImGui();
-            if (this.show)
-            {
-                ImGuiHelper.DrawRect(this.Postion, this.Size, 255, 255, 0);
-            }
-
-            ImGui.Text($"Position  {this.Postion}");
-            ImGui.Text($"Size  {this.Size}");
-            ImGui.Text($"Unscaled Size {this.unScaledSize}");
-            ImGui.Text($"IsVisible  {this.IsVisible}");
-            ImGui.Text($"Total Childrens  {this.TotalChildrens}");
-            ImGui.Text($"Parent  {this.parentAddress.ToInt64():X}");
-            ImGui.Text($"Position Modifier {this.positionModifier}");
-            ImGui.Text($"Scale Index {this.scaleIndex}");
-            ImGui.Text($"Local Scale Multiplier {this.localScaleMultiplier}");
-            ImGui.Text($"Flags: {this.flags:X}");
-            ImGui.Text("Background Color");
-            ImGui.SameLine();
-            ImGui.ColorButton("##UiElementBackgroundColor", this.backgroundColor);
-        }
-
         /// <inheritdoc />
         protected override void CleanUpData()
         {
             this.positionModifier = Vector2.Zero;
-            this.show = false;
             this.childrenAddresses = Array.Empty<IntPtr>();
             this.flags = 0x00;
             this.localScaleMultiplier = 0x01;
@@ -217,7 +180,8 @@ namespace GameHelper.RemoteObjects.UiElement
             this.unScaledSize.X = data.UnscaledSize.X;
             this.unScaledSize.Y = data.UnscaledSize.Y;
 
-            this.backgroundColor = ImGuiHelper.Color(data.BackgroundColor);
+            var color = data.BackgroundColor;
+            this.backgroundColor = new Vector4((color >> 16) & 255, (color >> 8) & 255, color & 255, color >> 24) / 255f;
         }
 
         /// <summary>
@@ -257,5 +221,13 @@ namespace GameHelper.RemoteObjects.UiElement
                       + this.relativePosition.Y;
             return myPos;
         }
+
+        internal Vector2 UnscaledSize => this.unScaledSize;
+        internal IntPtr ParentAddress => this.parentAddress;
+        internal Vector2 PositionModifier => this.positionModifier;
+        internal byte ScaleIndex => this.scaleIndex;
+        internal float LocalScaleMultiplier => this.localScaleMultiplier;
+        internal uint Flags => this.flags;
+        internal Vector4 BackgroundColor => this.backgroundColor;
     }
 }

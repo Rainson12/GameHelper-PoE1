@@ -1,4 +1,4 @@
-﻿// <copyright file="Entity.cs" company="None">
+// <copyright file="Entity.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -12,7 +12,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using GameHelper.RemoteEnums;
     using GameHelper.RemoteEnums.Entity;
     using GameOffsets.Objects.States.InGameState;
-    using ImGuiNET;
     using Utils;
 
     /// <summary>
@@ -198,6 +197,51 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             return 0;
         }
 
+        /// <summary>Names discovered in the entity's component table.</summary>
+        public IEnumerable<string> ComponentNames => this.componentAddresses.Keys;
+
+        // Missing names are evidence of absence only after every component was resolved.
+        internal bool HasCompleteComponentTable { get; private set; }
+
+        internal static bool CompleteComponentTable(ReadOnlySpan<ComponentNameAndIndexStruct> entries,
+            ReadOnlySpan<IntPtr> addresses, int resolved)
+        {
+            if (entries.IsEmpty || entries.Length > MaxComponentsInAnEntity || entries.Length != addresses.Length ||
+                resolved != entries.Length)
+                return false;
+
+            ulong seen = 0;
+            foreach (var entry in entries)
+            {
+                if (entry.NamePtr <= 0 || (uint)entry.Index >= addresses.Length || addresses[entry.Index] <= 0 ||
+                    (seen & (1UL << entry.Index)) != 0)
+                    return false;
+                seen |= 1UL << entry.Index;
+            }
+
+            return true;
+        }
+
+        /// <summary>Whether the component table has an entry with this name.</summary>
+        public bool HasComponent(string name) => this.componentAddresses.ContainsKey(name);
+
+        /// <summary>Look up a component and confirm it still belongs to this entity.</summary>
+        public bool TryGetComponentAddress(string name, out IntPtr address)
+        {
+            address = IntPtr.Zero;
+            if (this.IsValid && this.Address != IntPtr.Zero &&
+                this.componentAddresses.TryGetValue(name, out var candidate) &&
+                Core.Process.Handle is { } reader &&
+                reader.TryReadMemory<GameOffsets.Objects.Components.ComponentHeader>(candidate, out var header) &&
+                header.EntityPtr == this.Address)
+            {
+                address = candidate;
+                return true;
+            }
+
+            return false;
+        }
+
         /// <summary>
         ///     Gets the Component data associated with the entity.
         /// </summary>
@@ -248,58 +292,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             return toCheck == subType;
         }
 
-        /// <summary>
-        ///     Converts the <see cref="Entity" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Path: {this.Path}");
-            ImGui.Text($"Id: {this.Id}");
-            ImGui.Text($"Is Valid: {this.IsValid}");
-            ImGui.Text($"Nearby Zone: {this.Zones}");
-            ImGui.Text($"Entity Type: {this.EntityType}");
-            ImGui.Text($"Entity SubType: {this.EntitySubtype}");
-            if (this.EntitySubtype == EntitySubtypes.POIMonster)
-            {
-                ImGui.Text($"Entity Old SubType: {this.oldSubtypeWithoutPOI}");
-            }
-
-            ImGui.Text($"Entity Custom Group: {this.EntityCustomGroup}");
-            ImGui.Text($"Entity State: {this.EntityState}");
-            if (ImGui.TreeNode("Components"))
-            {
-                foreach (var kv in this.componentAddresses)
-                {
-                    if (this.componentCache.TryGetValue(kv.Key, out var value))
-                    {
-                        if (ImGui.TreeNode($"{kv.Key}"))
-                        {
-                            value.ToImGui();
-                            ImGui.TreePop();
-                        }
-                    }
-                    else
-                    {
-                        var componentType = Type.GetType($"{typeof(NPC).Namespace}.{kv.Key}");
-                        if (componentType != null)
-                        {
-                            if (ImGui.SmallButton($"Load##{kv.Key}"))
-                            {
-                                this.LoadComponent(componentType);
-                            }
-
-                            ImGui.SameLine();
-                        }
-
-                        ImGuiHelper.IntPtrToImGui(kv.Key, kv.Value);
-                    }
-                }
-
-                ImGui.TreePop();
-            }
-        }
-
         internal IEnumerable<string> GetComponentNames()
         {
             return this.componentAddresses.Keys;
@@ -336,6 +328,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             var reader = Core.Process.Handle;
             if (hasAddressChanged)
             {
+                this.HasCompleteComponentTable = false;
                 this.componentAddresses.Clear();
                 this.componentCache.Clear();
                 var entityDetails = reader.ReadMemory<EntityDetails>(idata.EntityDetailsPtr);
@@ -355,18 +348,22 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 var namesAndIndexes = reader.ReadStdBucket<ComponentNameAndIndexStruct>(
                     lookupPtr.ComponentsNameAndIndex);
                 var entityComponent = reader.ReadStdVector<IntPtr>(idata.ComponentListPtr);
+                var resolved = 0;
                 for (var i = 0; i < namesAndIndexes.Length; i++)
                 {
                     var nameAndIndex = namesAndIndexes[i];
                     if (nameAndIndex.Index >= 0 && nameAndIndex.Index < entityComponent.Length)
                     {
                         var name = reader.ReadString(nameAndIndex.NamePtr);
-                        if (!string.IsNullOrEmpty(name))
+                        if (!string.IsNullOrEmpty(name) &&
+                            this.componentAddresses.TryAdd(name, entityComponent[nameAndIndex.Index]))
                         {
-                            this.componentAddresses.TryAdd(name, entityComponent[nameAndIndex.Index]);
+                            resolved++;
                         }
                     }
                 }
+
+                this.HasCompleteComponentTable = CompleteComponentTable(namesAndIndexes, entityComponent, resolved);
             }
             else
             {
@@ -386,6 +383,16 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         /// <inheritdoc />
         protected override void CleanUpData()
         {
+            this.IsValid = false;
+            this.Id = 0;
+            this.Path = string.Empty;
+            this.EntityType = EntityTypes.Unidentified;
+            this.EntitySubtype = EntitySubtypes.Unidentified;
+            this.EntityState = EntityStates.None;
+            this.customGroup = 0;
+            this.oldSubtypeWithoutPOI = EntitySubtypes.None;
+            this.zone = NearbyZones.None;
+            this.HasCompleteComponentTable = false;
             this.componentAddresses?.Clear();
             this.componentCache?.Clear();
         }
@@ -394,24 +401,27 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         protected override void UpdateData(bool hasAddressChanged)
         {
             var reader = Core.Process.Handle;
-            var entityData = reader.ReadMemory<EntityOffsets>(this.Address);
-            this.IsValid = EntityHelper.IsValidEntity(entityData.IsValid);
+            this.IsValid = reader.TryReadMemory<EntityOffsets>(this.Address, out var entityData) &&
+                EntityHelper.IsValidEntity(entityData.IsValid);
             if (!this.IsValid)
             {
                 // Invalid entity data is normally corrupted. let's not parse it.
                 return;
             }
 
-            this.Id = entityData.Id;
-            if (this.EntityState == EntityStates.Useless)
+            if (hasAddressChanged || this.Id != entityData.Id)
             {
-                // let's not read or parse any useless entity components.
-                return;
+                this.CleanUpData();
+                this.IsValid = true;
+                this.Id = entityData.Id;
+                hasAddressChanged = true;
             }
 
-            if (!this.UpdateComponentData(entityData.ItemBase, hasAddressChanged))
+            if (!this.UpdateComponentData(entityData.ItemBase, hasAddressChanged) &&
+                !this.UpdateComponentData(entityData.ItemBase, true))
             {
-                this.UpdateComponentData(entityData.ItemBase, true);
+                this.IsValid = false;
+                return;
             }
 
             if (this.EntityType == EntityTypes.Unidentified)
@@ -440,7 +450,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         /// </summary>
         /// <param name="componentType"></param>
         /// <exception cref="NotImplementedException"></exception>
-        private void LoadComponent(Type componentType)
+        internal void LoadComponent(Type componentType)
         {
             if (this.componentAddresses.TryGetValue(componentType.Name, out var compAddr))
             {
@@ -1061,5 +1071,9 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                     toCheck == EntitySubtypes.LegionEpicChest ||
                     toCheck == EntitySubtypes.LegionMonster;
         }
+
+        internal EntitySubtypes OriginalSubtype => this.oldSubtypeWithoutPOI;
+        internal IReadOnlyDictionary<string, IntPtr> ComponentAddresses => this.componentAddresses;
+        internal IReadOnlyDictionary<string, ComponentBase> CachedComponents => this.componentCache;
     }
 }

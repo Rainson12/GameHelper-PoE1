@@ -1,4 +1,4 @@
-﻿// <copyright file="Charges.cs" company="None">
+// <copyright file="Charges.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -6,7 +6,6 @@ namespace GameHelper.RemoteObjects.Components
 {
     using System;
     using GameOffsets.Objects.Components;
-    using ImGuiNET;
 
     /// <summary>
     ///     The <see cref="Charges" /> component in the entity.
@@ -26,30 +25,30 @@ namespace GameHelper.RemoteObjects.Components
         public int Current { get; private set; }
 
         /// <summary>
-        ///     Gets the value indicating the number of cahrges required per flask use.
+        ///     Gets the base capacity of the flask, before item modifiers.
         /// </summary>
-        public int PerUseCharge { get; private set; }
+        public int MaxCharges { get; private set; }
 
         /// <summary>
-        ///     Converts the <see cref="Charges" /> class data to ImGui.
+        ///     Gets the base number of charges required per flask use.
         /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Current Charges: {this.Current}");
-        }
+        public int PerUseCharge { get; private set; }
 
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
             var reader = Core.Process.Handle;
-            var data = reader.ReadMemory<ChargesOffsets>(this.Address);
+            this.OwnerEntityAddress = IntPtr.Zero;
+            this.Current = this.MaxCharges = this.PerUseCharge = 0;
+            if (!reader.TryReadMemory(this.Address, out ChargesOffsets data) ||
+                data.Header.EntityPtr <= 0 || data.ChargesInternalPtr <= 0 ||
+                !reader.TryReadMemory(data.ChargesInternalPtr, out ChargesInternalStruct details))
+                return;
+
             this.OwnerEntityAddress = data.Header.EntityPtr;
             this.Current = data.current;
-            if (hasAddressChanged )
-            {
-                this.PerUseCharge = reader.ReadMemory<ChargesInternalStruct>(data.ChargesInternalPtr).PerUseCharges;
-            }
+            this.MaxCharges = details.MaxCharges;
+            this.PerUseCharge = details.PerUseCharges;
         }
     }
 }

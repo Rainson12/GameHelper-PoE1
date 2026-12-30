@@ -51,6 +51,14 @@ namespace GameOffsets.Objects.Components
     }
 
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
+    public struct PlayerSkillObservation
+    {
+        // Preserve the existing plugin-facing ActiveSkillDetails size.
+        [FieldOffset(0x00)] public ActiveSkillDetails Details;
+        [FieldOffset(0x118)] public IntPtr StatsPtr; // StatsStructInternal
+    }
+
+    [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct ActiveSkillCooldown
     {
         [FieldOffset(0x00)] public int Unknown0;

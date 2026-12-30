@@ -179,7 +179,14 @@ namespace ClickableTransparentOverlay
             {
                 await this.InitializeResources();
                 this.ReplaceFontIfRequired();
-                this.RunInfiniteLoop(this.cancellationTokenSource.Token);
+                try
+                {
+                    this.RunInfiniteLoop(this.cancellationTokenSource.Token);
+                }
+                finally
+                {
+                    this.OnRenderStopped();
+                }
             });
 
             this.renderThread.Start();
@@ -521,6 +528,9 @@ namespace ClickableTransparentOverlay
         /// </summary>
         /// <returns>Task that finishes once per frame</returns>
         protected abstract void Render();
+
+        /// <summary>Release thread-affine resources before the render loop thread exits.</summary>
+        protected virtual void OnRenderStopped() { }
 
         private void RunInfiniteLoop(CancellationToken token)
         {

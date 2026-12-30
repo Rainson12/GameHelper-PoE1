@@ -1,4 +1,4 @@
-﻿// <copyright file="GameStates.cs" company="None">
+// <copyright file="GameStates.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -9,7 +9,6 @@ namespace GameHelper.RemoteObjects
     using Coroutine;
     using CoroutineEvents;
     using GameOffsets.Objects;
-    using ImGuiNET;
     using RemoteEnums;
     using States;
     using Utils;
@@ -19,7 +18,6 @@ namespace GameHelper.RemoteObjects
     /// </summary>
     public class GameStates : RemoteObjectBase
     {
-        private IntPtr currentStateAddress = IntPtr.Zero;
         private GameStateTypes currentStateName = GameStateTypes.GameNotLoaded;
         private GameStateStaticOffset myStaticObj;
 
@@ -67,33 +65,18 @@ namespace GameHelper.RemoteObjects
             }
         }
 
-        /// <summary>
-        ///     Converts the <see cref="GameStates" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            if (ImGui.TreeNode("All States Info"))
-            {
-                foreach (var state in this.AllStates)
-                {
-                    ImGuiHelper.IntPtrToImGui($"{state.Value}", state.Key);
-                }
-
-                ImGui.TreePop();
-            }
-
-            ImGui.Text($"Current State: {this.GameCurrentState}");
-        }
-
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
             var reader = Core.Process.Handle;
-            if (hasAddressChanged)
+            var root = reader.ReadMemory<GameStateStaticOffset>(this.Address);
+            var data = reader.ReadMemory<GameStateOffset>(root.GameState);
+            if (hasAddressChanged || root.GameState != this.myStaticObj.GameState ||
+                this.AreaLoading.Address != data.States[0].X ||
+                this.InGameStateObject.Address != data.States[4].X)
             {
-                this.myStaticObj = reader.ReadMemory<GameStateStaticOffset>(this.Address);
-                var data = reader.ReadMemory<GameStateOffset>(this.myStaticObj.GameState);
+                this.myStaticObj = root;
+                this.AllStates.Clear();
                 for (var i = 0; i < GameStateHelper.TOTAL_STATES; i++)
                 {
                     this.AllStates[data.States[i].X] = (GameStateTypes)i;
@@ -102,23 +85,17 @@ namespace GameHelper.RemoteObjects
                 this.AreaLoading.Address = data.States[0].X;
                 this.InGameStateObject.Address = data.States[4].X;
             }
-            else
-            {
-                var data = reader.ReadMemory<GameStateOffset>(this.myStaticObj.GameState);
-                var cStateAddr = reader.ReadMemory<IntPtr>(data.CurrentStatePtr.Last - 0x10); // Get 2nd-last ptr.
-                if (cStateAddr != IntPtr.Zero && cStateAddr != this.currentStateAddress)
-                {
-                    this.currentStateAddress = cStateAddr;
-                    this.GameCurrentState = this.AllStates[this.currentStateAddress];
-                }
-            }
+
+            var current = reader.ReadMemory<IntPtr>(data.CurrentStatePtr.Last - 0x10);
+            this.GameCurrentState = current != IntPtr.Zero && this.AllStates.TryGetValue(current, out var state)
+                ? state
+                : GameStateTypes.GameNotLoaded;
         }
 
         /// <inheritdoc />
         protected override void CleanUpData()
         {
             this.myStaticObj = default;
-            this.currentStateAddress = IntPtr.Zero;
             this.GameCurrentState = GameStateTypes.GameNotLoaded;
             this.AllStates.Clear();
             this.AreaLoading.Address = IntPtr.Zero;
@@ -132,7 +109,7 @@ namespace GameHelper.RemoteObjects
                 yield return new Wait(GameHelperEvents.PerFrameDataUpdate);
                 if (this.Address != IntPtr.Zero)
                 {
-                    this.UpdateData(false);
+                    ReaderSession.Updates.Refresh(this, this.UpdateData);
                 }
             }
         }

@@ -1,4 +1,4 @@
-﻿// <copyright file="GameOverlay.cs" company="None">
+// <copyright file="GameOverlay.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -18,6 +18,8 @@ namespace GameHelper
     /// <inheritdoc />
     public sealed class GameOverlay : Overlay
     {
+        private ReaderSession session;
+        private bool pickingClient;
         /// <summary>
         ///     Initializes a new instance of the <see cref="GameOverlay" /> class.
         /// </summary>
@@ -47,20 +49,16 @@ namespace GameHelper
         public override async Task Run()
         {
             Core.Initialize();
-            Core.InitializeCororutines();
             this.VSync = Core.GHSettings.Vsync;
             await base.Run();
         }
 
         /// <inheritdoc />
-        protected override void Dispose(bool disposing)
+        protected override void OnRenderStopped()
         {
-            if (disposing)
-            {
-                Core.Dispose();
-            }
-
-            base.Dispose(disposing);
+            this.session?.Dispose();
+            this.session = null;
+            ClientSelection.Reset();
         }
 
         /// <inheritdoc />
@@ -88,9 +86,19 @@ namespace GameHelper
         /// <inheritdoc />
         protected override void Render()
         {
-            CoroutineHandler.Tick(ImGui.GetIO().DeltaTime);
-            CoroutineHandler.RaiseEvent(GameHelperEvents.PerFrameDataUpdate);
-            CoroutineHandler.RaiseEvent(GameHelperEvents.PostPerFrameDataUpdate);
+            this.session ??= ReaderSession.CreateDesktopSession(Core.GHSettings);
+            this.session.Advance();
+            if (this.session.NeedsClientSelection)
+            {
+                this.pickingClient = true;
+                if (ClientSelection.Choose() is int pid) this.session.SelectClient(pid);
+            }
+            else if (this.pickingClient)
+            {
+                this.pickingClient = false;
+                ClientSelection.Reset();
+            }
+            if (this.session.ClientExited && Core.GHSettings.CloseWhenGameExit) this.Close();
             CoroutineHandler.RaiseEvent(GameHelperEvents.OnRender);
             if (!Core.GHSettings.IsOverlayRunning)
             {

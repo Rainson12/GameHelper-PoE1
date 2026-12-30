@@ -1,16 +1,12 @@
-﻿// <copyright file="Rarity.cs" company="None">
+// <copyright file="Rarity.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
 namespace GameHelper.RemoteEnums
 {
-    using Newtonsoft.Json;
-    using Newtonsoft.Json.Converters;
-
     /// <summary>
     ///     Read Rarity.dat file for Rarity to integer mapping.
     /// </summary>
-    [JsonConverter(typeof(StringEnumConverter))]
     public enum Rarity
     {
         /// <summary>

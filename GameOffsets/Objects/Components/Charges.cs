@@ -1,4 +1,4 @@
-﻿namespace GameOffsets.Objects.Components
+namespace GameOffsets.Objects.Components
 {
     using System;
     using System.Runtime.InteropServices;
@@ -14,6 +14,7 @@
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct ChargesInternalStruct
     {
+        [FieldOffset(0x0014)] public int MaxCharges;
         [FieldOffset(0x0018)] public int PerUseCharges;
     }
 }

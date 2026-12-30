@@ -8,9 +8,9 @@ using SkiaSharp;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 
-if (args.Length != 1 || !Directory.Exists(args[0]))
+if (args.Length is < 1 or > 2 || !Directory.Exists(args[0]) || (args.Length == 2 && !Directory.Exists(args[1])))
 {
-    Console.Error.WriteLine("Pass the GameHelper output directory from a full solution build.");
+    Console.Error.WriteLine("Pass the GameHelper output directory from a full solution build and optionally a pre-migration GameHelper output directory.");
     return 2;
 }
 
@@ -18,7 +18,7 @@ var root = Path.GetFullPath(args[0]);
 var deps = File.ReadAllText(Path.Combine(root, "GameHelper.deps.json"));
 Check(!deps.Contains("SixLabors.ImageSharp") && !File.Exists(Path.Combine(root, "SixLabors.ImageSharp.dll")),
     "Old ImageSharp dependency or file still present.");
-foreach (var file in new[] { "ImGui.NET.dll", "cimgui.dll", "SkiaSharp.dll", "libSkiaSharp.dll",
+foreach (var file in new[] { "GameHelper.Reader.dll", "ImGui.NET.dll", "cimgui.dll", "SkiaSharp.dll", "libSkiaSharp.dll",
     "licenses/SkiaSharp.txt", "licenses/SkiaSharp-ThirdParty.txt", "licenses/ClickableTransparentOverlay.txt" })
 {
     Check(File.Exists(Path.Combine(root, file)), $"Missing {file}");
@@ -48,6 +48,24 @@ Check(rotate(3, 5, 1, [0], [1, 0, 1]) == (3, 5), "Unknown rotation selector.");
 Check(rotate(3, 5, 0, [0], [255, 0, 0]) == (3, 5), "Invalid rotation axis.");
 
 var loader = host.GetType("GameHelper.Plugin.PluginAssemblyLoadContext", throwOnError: true);
+PluginCompatibility.Check(host, loader, root, args.Length == 2 ? args[1] : null);
+// Keep generated ImGui state and test-only defaults out of the user's working directory.
+Directory.SetCurrentDirectory(AppContext.BaseDirectory);
+SettingsCompatibility.Check();
+var desktop = typeof(GameHelper.ReaderSession).GetMethod("CreateDesktopSession", BindingFlags.Static | BindingFlags.NonPublic);
+var state = typeof(GameHelper.Core).GetProperty("GHSettings", BindingFlags.Static | BindingFlags.NonPublic);
+var shared = typeof(GameHelper.ReaderCore).GetProperty("GHSettings", BindingFlags.Static | BindingFlags.NonPublic);
+using (var session = (GameHelper.ReaderSession)desktop.Invoke(null, [state.GetValue(null)]))
+{
+    Check(ReferenceEquals(state.GetValue(null), shared.GetValue(null)) &&
+        ReferenceEquals(GameHelper.Core.Process, GameHelper.ReaderCore.Process) &&
+        ReferenceEquals(GameHelper.Core.States, GameHelper.ReaderCore.States),
+        "Desktop and reader have different model or settings instances.");
+}
+using (var nextSession = new GameHelper.ReaderSession(Environment.ProcessId))
+{
+    Check(!ReferenceEquals(state.GetValue(null), shared.GetValue(null)), "Headless session inherited desktop settings.");
+}
 Type map = null;
 foreach (var name in new[] { "Radar", "HealthBars", "PreloadAlert", "WorldDrawing", "AutoHotKeyTrigger" })
 {
@@ -91,6 +109,11 @@ using (var overlay = new TestOverlay())
     {
         if (ImGui.BeginChild("Results", Vector2.Zero, ImGuiChildFlags.Borders))
         {
+            // Render a real reader model with an empty state and no client or input provider.
+            var drawModel = host.GetType("GameHelper.Ui.ModelDebug", throwOnError: true)
+                .GetMethod("ToImGui", BindingFlags.Static | BindingFlags.NonPublic, [typeof(GameHelper.RemoteObjects.RemoteObjectBase)])
+                .CreateDelegate<Action<GameHelper.RemoteObjects.RemoteObjectBase>>();
+            drawModel(GameHelper.ReaderCore.States);
             ImGui.PushTextWrapPos();
             ImGui.TextUnformatted("Check text wrapping in a bordered child window.");
             ImGui.PopTextWrapPos();

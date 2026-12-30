@@ -13,6 +13,8 @@ namespace GameOffsets.Objects.UiElement
     [StructLayout(LayoutKind.Explicit, Pack = 1)]
     public struct ItemLabelRootOffsets
     {
+        // A world object under its label can also set this pair. Require the exact UI element separately.
+        [FieldOffset(0x500)] public LabelOnGroundStruct Hover;
         [FieldOffset(0x518)] public StdList Labels; // LabelOnGroundStruct
     }
 

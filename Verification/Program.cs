@@ -12,7 +12,7 @@ if (args.Length != 2 || !args.All(Directory.Exists))
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 var managed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
 {
-    "GameHelper.dll", "GameOffsets.dll", "Launcher.dll", "ClickableTransparentOverlay.dll"
+    "GameHelper.dll", "GameHelper.Reader.dll", "GameOffsets.dll", "Launcher.dll", "ClickableTransparentOverlay.dll"
 };
 foreach (var plugin in new[] { "AutoHotKeyTrigger", "HealthBars", "PreloadAlert", "Radar", "WorldDrawing" })
 {

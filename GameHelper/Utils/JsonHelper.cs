@@ -4,14 +4,34 @@
 
 namespace GameHelper.Utils
 {
+    using System;
     using System.IO;
+    using GameHelper.RemoteEnums;
+    using GameHelper.RemoteEnums.Entity;
     using Newtonsoft.Json;
+    using Newtonsoft.Json.Converters;
 
     /// <summary>
     ///     Utility functions to help read/write to Json files.
     /// </summary>
     internal static class JsonHelper
     {
+        // These two enums used to carry StringEnumConverter attributes in the overlay.
+        // Keep their wire format here so the shared models require no JSON library.
+        private sealed class FilterEnumConverter : StringEnumConverter
+        {
+            public override bool CanConvert(Type objectType)
+            {
+                var type = Nullable.GetUnderlyingType(objectType) ?? objectType;
+                return type == typeof(EntityFilterType) || type == typeof(Rarity);
+            }
+        }
+
+        private static readonly JsonSerializerSettings Settings = new()
+        {
+            Converters = { new FilterEnumConverter() },
+        };
+
         /// <summary>
         ///     Creates new instance or load from the file if file exists.
         /// </summary>
@@ -26,7 +46,7 @@ namespace GameHelper.Utils
             if (file.Exists)
             {
                 var content = File.ReadAllText(file.FullName);
-                return JsonConvert.DeserializeObject<T>(content);
+                return JsonConvert.DeserializeObject<T>(content, Settings);
             }
 
             T obj = new();
@@ -41,7 +61,7 @@ namespace GameHelper.Utils
         /// <param name="file">file to save in.</param>
         public static void SafeToFile(object classObject, FileInfo file)
         {
-            var content = JsonConvert.SerializeObject(classObject, Formatting.Indented);
+            var content = JsonConvert.SerializeObject(classObject, Formatting.Indented, Settings);
             File.WriteAllText(file.FullName, content);
         }
     }

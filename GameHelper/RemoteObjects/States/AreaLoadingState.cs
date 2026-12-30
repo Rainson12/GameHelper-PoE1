@@ -1,4 +1,4 @@
-﻿// <copyright file="AreaLoadingState.cs" company="None">
+// <copyright file="AreaLoadingState.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -9,7 +9,6 @@ namespace GameHelper.RemoteObjects.States
     using Coroutine;
     using CoroutineEvents;
     using GameOffsets.Objects.States;
-    using ImGuiNET;
 
     /// <summary>
     ///     Reads AreaLoadingState Game Object.
@@ -36,23 +35,13 @@ namespace GameHelper.RemoteObjects.States
         /// <summary>
         ///     Gets a value indicating whether the game is in loading screen or not.
         /// </summary>
-        internal bool IsLoading { get; private set; }
-
-        /// <summary>
-        ///     Converts the <see cref="AreaLoadingState" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Current Area Name: {this.CurrentAreaName}");
-            ImGui.Text($"Is Loading Screen: {this.IsLoading}");
-            ImGui.Text($"Total Loading Time(ms): {this.lastCache.TotalLoadingScreenTimeMs}");
-        }
+        public bool IsLoading { get; private set; }
 
         /// <inheritdoc />
         protected override void CleanUpData()
         {
             this.lastCache = default;
+            this.IsLoading = false;
             this.CurrentAreaName = string.Empty;
         }
 
@@ -75,7 +64,14 @@ namespace GameHelper.RemoteObjects.States
 
             if (hasAreaChanged)
             {
-                CoroutineHandler.InvokeLater(new Wait(0.1d), () => { CoroutineHandler.RaiseEvent(RemoteEvents.AreaChanged); });
+                CoroutineHandler.InvokeLater(new Wait(0.1d), () =>
+                {
+                    if (this.Address != IntPtr.Zero && Core.Process.Handle == reader &&
+                        this.lastCache.TotalLoadingScreenTimeMs == data.TotalLoadingScreenTimeMs)
+                    {
+                        CoroutineHandler.RaiseEvent(RemoteEvents.AreaChanged);
+                    }
+                });
             }
         }
 
@@ -86,9 +82,11 @@ namespace GameHelper.RemoteObjects.States
                 yield return new Wait(GameHelperEvents.PerFrameDataUpdate);
                 if (this.Address != IntPtr.Zero)
                 {
-                    this.UpdateData(false);
+                    ReaderSession.Updates.Refresh(this, this.UpdateData);
                 }
             }
         }
+
+        internal uint TotalLoadingTimeMs => this.lastCache.TotalLoadingScreenTimeMs;
     }
 }

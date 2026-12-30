@@ -1,4 +1,4 @@
-﻿// <copyright file="SafeMemoryHandle.cs" company="None">
+// <copyright file="SafeMemoryHandle.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -20,13 +20,19 @@ namespace GameHelper.Utils
     /// </summary>
     internal class SafeMemoryHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
+        [System.Diagnostics.Conditional("GAMEHELPER_READER_DIAGNOSTICS")]
+        private static void Log(string message)
+        {
+            Console.WriteLine(message);
+        }
+
         /// <summary>
         ///     Initializes a new instance of the <see cref="SafeMemoryHandle" /> class.
         /// </summary>
         internal SafeMemoryHandle()
             : base(true)
         {
-            Console.WriteLine("Opening a new handle.");
+            Log("Opening a new handle.");
         }
 
         /// <summary>
@@ -39,15 +45,31 @@ namespace GameHelper.Utils
             var handle = NativeWrapper.OpenProcess(ProcessAccessFlags.VirtualMemoryRead, processId);
             if (NativeWrapper.HasError)
             {
-                Console.WriteLine($"Failed to open a new handle 0x{handle:X}" +
+                Log($"Failed to open a new handle 0x{handle:X}" +
                                   $" due to ErrorNo: {NativeWrapper.LastError}");
             }
             else
             {
-                Console.WriteLine($"Opened a new handle using IntPtr 0x{handle:X}");
+                Log($"Opened a new handle using IntPtr 0x{handle:X}");
             }
 
             this.SetHandle(handle);
+        }
+
+        /// <summary>Reads one complete value and distinguishes a failed read from zero.</summary>
+        internal bool TryReadMemory<T>(IntPtr address, out T value)
+            where T : unmanaged
+        {
+            value = default;
+            if (this.IsClosed || this.IsInvalid || address <= 0 ||
+                !NativeWrapper.ReadProcessMemory(this.handle, address, ref value, out var bytes) ||
+                bytes != System.Runtime.CompilerServices.Unsafe.SizeOf<T>())
+            {
+                value = default;
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -60,14 +82,14 @@ namespace GameHelper.Utils
             where T : unmanaged
         {
             T result = default;
-            if (this.IsInvalid || address.ToInt64() <= 0)
+            if (this.IsClosed || this.IsInvalid || address.ToInt64() <= 0)
             {
                 return result;
             }
 
             try
             {
-                if (!NativeWrapper.ReadProcessMemory(this.handle, address, ref result))
+                if (!this.TryReadMemory(address, out result))
                 {
                     throw new Exception("Failed To Read the Memory (T)" +
                                         $" due to Error Number: 0x{NativeWrapper.LastError:X} on " +
@@ -78,7 +100,7 @@ namespace GameHelper.Utils
             }
             catch (Exception e)
             {
-                Console.WriteLine($"ERROR: {e.Message}");
+                Log($"ERROR: {e.Message}");
                 return default;
             }
         }
@@ -94,7 +116,7 @@ namespace GameHelper.Utils
         {
             var typeSize = Marshal.SizeOf<T>();
             var length = nativeContainer.Last.ToInt64() - nativeContainer.First.ToInt64();
-            if (length <= 0 || length % typeSize != 0)
+            if (length <= 0 || length > int.MaxValue || length % typeSize != 0)
             {
                 return Array.Empty<T>();
             }
@@ -114,7 +136,8 @@ namespace GameHelper.Utils
         internal T[] ReadMemoryArray<T>(IntPtr address, int nsize)
             where T : unmanaged
         {
-            if (this.IsInvalid || address.ToInt64() <= 0 || nsize <= 0)
+            if (this.IsClosed || this.IsInvalid || address.ToInt64() <= 0 || nsize <= 0 ||
+                (long)nsize * System.Runtime.CompilerServices.Unsafe.SizeOf<T>() > 128L * 1024 * 1024)
             {
                 return Array.Empty<T>();
             }
@@ -130,17 +153,18 @@ namespace GameHelper.Utils
                                         $" on address 0x{address.ToInt64():X} with size {nsize}");
                 }
 
-                if (numBytesRead.ToInt32() < nsize)
+                var expectedBytes = (long)nsize * System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+                if (numBytesRead.ToInt64() != expectedBytes)
                 {
                     throw new Exception($"Number of bytes read {numBytesRead.ToInt32()} is less " +
-                        $"than the passed nsize {nsize} on address 0x{address.ToInt64():X}.");
+                        $"than expected size {expectedBytes} on address 0x{address.ToInt64():X}.");
                 }
 
                 return buffer;
             }
             catch (Exception e)
             {
-                Console.WriteLine($"ERROR: {e.Message}");
+                Log($"ERROR: {e.Message}");
                 return Array.Empty<T>();
             }
         }
@@ -237,7 +261,7 @@ namespace GameHelper.Utils
         /// <param name="nativeContainer">native object pointing to the std::map</param>
         /// <param name="maxSizeAllowed">to remove infinite loops, function will return upon reaching this number</param>
         /// <param name="enableCounting">extract more juice from the cpu</param>
-        /// <param name="onEachNotNullNode">function to execute on each std map node that isn't null.</param>
+        /// <param name="onEachNotNullNode">Return false to stop traversing the children of an invalid node.</param>
         /// <returns>total nodes/childrens in the stdmap</returns>
         internal int ReadStdMap<TKey, TValue>(StdMap nativeContainer, int maxSizeAllowed, bool enableCounting, Func<TKey, TValue, bool> onEachNotNullNode)
             where TKey : unmanaged
@@ -255,7 +279,7 @@ namespace GameHelper.Utils
             // processing first 63 nodes will gives us 64 childrens
             // in the first64Childrens list (assuming there is no node with just 1 child).
             // TODO: Benchmark 64 childrens
-            var totalChildrenProcessed = processSubTree(first64Childrens, parent, 64);
+            var totalChildrenProcessed = processSubTree(first64Childrens, parent, 63);
 
             // then Parallel.ForEach loop will process those 32 childrens in parallel
             Parallel.ForEach(first64Childrens,
@@ -265,6 +289,7 @@ namespace GameHelper.Utils
                 // executed once per iteration
                 (first32Child, _, _, localState) =>
                 {
+                    localState.Item1.Clear();
                     localState.Item2 += processSubTree(localState.Item1, first32Child, maxSizeAllowed / first64Childrens.Count);
                     return localState;
                 },
@@ -281,19 +306,19 @@ namespace GameHelper.Utils
 
             void processNode(Queue<StdMapNode<TKey, TValue>> childrens, StdMapNode<TKey, TValue> current)
             {
-                if (!current.IsNil)
-                {
-                    onEachNotNullNode(current.Data.Key, current.Data.Value);
-                }
+                // The visitor rejects invalid or duplicate nodes. Never follow their
+                // children, including a cycle seen during a native tree rotation.
+                if (current.IsNil || !onEachNotNullNode(current.Data.Key, current.Data.Value))
+                    return;
 
                 var leftChild = this.ReadMemory<StdMapNode<TKey, TValue>>(current.Left);
-                if (!leftChild.IsNil)
+                if (current.Left != IntPtr.Zero && !leftChild.IsNil)
                 {
                     childrens.Enqueue(leftChild);
                 }
 
                 var rightChild = this.ReadMemory<StdMapNode<TKey, TValue>>(current.Right);
-                if (!rightChild.IsNil)
+                if (current.Right != IntPtr.Zero && !rightChild.IsNil)
                 {
                     childrens.Enqueue(rightChild);
                 }
@@ -303,8 +328,9 @@ namespace GameHelper.Utils
             {
                 childrens.Enqueue(subTreeRoot);
                 var counter = 0;
-                while (++counter < forceBreakOnIteration && childrens.TryDequeue(out var current))
+                while (counter < forceBreakOnIteration && childrens.TryDequeue(out var current))
                 {
+                    counter++;
                     processNode(childrens, current);
                 }
 
@@ -323,12 +349,12 @@ namespace GameHelper.Utils
         {
             var retList = new List<TValue>();
             var currNodeAddress = this.ReadMemory<StdListNode>(nativeContainer.Head).Next;
-            while (currNodeAddress != nativeContainer.Head)
+            while (currNodeAddress != nativeContainer.Head && retList.Count < 100000)
             {
                 var currNode = this.ReadMemory<StdListNode<TValue>>(currNodeAddress);
                 if (currNodeAddress == IntPtr.Zero)
                 {
-                    Console.WriteLine("Terminating reading of list next nodes because of" +
+                    Log("Terminating reading of list next nodes because of" +
                                       "unexpected 0x00 found. This is normal if it happens " +
                                       "after closing the game, otherwise report it.");
                     break;
@@ -368,7 +394,7 @@ namespace GameHelper.Utils
         /// </returns>
         protected override bool ReleaseHandle()
         {
-            Console.WriteLine($"Releasing handle on 0x{this.handle:X}\n");
+            Log($"Releasing handle on 0x{this.handle:X}\n");
             return NativeWrapper.CloseHandle(this.handle);
         }
     }

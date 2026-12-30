@@ -1,4 +1,4 @@
-﻿// <copyright file="GameProcess.cs" company="None">
+// <copyright file="GameProcess.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -11,33 +11,20 @@ namespace GameHelper
     using Coroutine;
     using CoroutineEvents;
     using GameOffsets;
-    using ImGuiNET;
     using System.Drawing;
     using Utils;
 
     /// <summary>
-    ///     Allows process manipulation. It uses the (time/event based) co-routines
-    ///     to continuously monitor and open a process with the specific name. It exposes
-    ///     variables/events for the caller to use.
-    ///     Base class OnControllerReady is only triggered when all static addresses are found.
-    ///     Limitation: This class will not open a game process if multiple processes match
-    ///     the name because it does not know which process to select.
+    ///     Provides read-only client state for the current reader session.
     /// </summary>
-    public class GameProcess
+    public partial class GameProcess
     {
-        private readonly List<Process> processesInfo = new();
-        private int clientSelected = -1;
-        private bool showSelectGameMenu = false;
-        private bool closeForcefully = false;
 
         /// <summary>
         ///     Initializes a new instance of the <see cref="GameProcess" /> class.
         /// </summary>
         internal GameProcess()
         {
-            CoroutineHandler.Start(this.FindAndOpen());
-            CoroutineHandler.Start(this.FindStaticAddresses());
-            CoroutineHandler.Start(this.AskUserToSelectClient());
         }
 
         /// <summary>
@@ -90,8 +77,6 @@ namespace GameHelper
                     return IntPtr.Zero;
                 }
             }
-
-            private set { }
         }
 
         /// <summary>
@@ -120,194 +105,40 @@ namespace GameHelper
         /// <summary>
         ///     Closes the handle for the game and releases all the resources.
         /// </summary>
-        /// <param name="monitorForNewGame">
-        ///     Set to true if caller wants to start monitoring for new game process after closing.
-        /// </param>
-        internal void Close(bool monitorForNewGame = true)
+        internal void Close()
         {
-            CoroutineHandler.RaiseEvent(GameHelperEvents.OnClose);
-            this.WindowArea = Rectangle.Empty;
-            this.Foreground = false;
-            this.Handle?.Dispose();
-            this.Information?.Close();
-            if (monitorForNewGame)
+            // A subscriber may throw. Release both native resources even if shutdown is interrupted.
+            using var process = this.Information;
+            using var handle = this.Handle;
+            try
             {
-                CoroutineHandler.Start(this.FindAndOpen());
+                CoroutineHandler.RaiseEvent(GameHelperEvents.OnClose);
+            }
+            finally
+            {
+                this.WindowArea = Rectangle.Empty;
+                this.Foreground = false;
+                this.Handle = null;
+                this.Information = null;
+                this.StaticAddresses.Clear();
             }
         }
 
-        /// <summary>
-        ///     Finds the list of processes from the list of processes running on the system
-        ///     based on the GameOffsets.GameProcessName class.
-        /// </summary>
-        /// <returns>
-        ///     co-routine IWait.
-        /// </returns>
-        private IEnumerator<Wait> FindAndOpen()
+        private void ResolveStaticAddresses(IntPtr baseAddress)
         {
-            while (true)
+            var procSize = this.Information.MainModule.ModuleMemorySize;
+            var patternsInfo = PatternFinder.Find(this.Handle, baseAddress, procSize);
+            foreach (var (key, offset) in patternsInfo)
             {
-                yield return new Wait(2d);
-                this.processesInfo.Clear();
-                foreach (var process in Process.GetProcesses())
+                if (!this.Handle.TryReadMemory<int>(baseAddress + offset, out var displacement))
                 {
-                    if (GameProcessDetails.ProcessName.TryGetValue(process.ProcessName, out var windowTitle))
-                    {
-                        if (process.MainWindowTitle.ToLower() == windowTitle)
-                        {
-                            this.processesInfo.Add(process);
-                        }
-                    }
+                    throw new InvalidOperationException($"Failed to resolve {key}.");
                 }
 
-                if (this.processesInfo.Count == 1)
-                {
-                    this.Information = this.processesInfo[0];
-                    if (this.Open())
-                    {
-                        break;
-                    }
-                }
-                else if (this.processesInfo.Count > 1)
-                {
-                    this.ShowSelectGameMenu();
-                    if (this.clientSelected > -1 && this.clientSelected < this.processesInfo.Count)
-                    {
-                        this.Information = this.processesInfo[this.clientSelected];
-                        if (this.Open())
-                        {
-                            this.processesInfo.Clear();
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-
-        private IEnumerator<Wait> AskUserToSelectClient()
-        {
-            while (true)
-            {
-                yield return new Wait(GameHelperEvents.OnRender);
-                if (this.showSelectGameMenu)
-                {
-                    ImGui.OpenPopup("SelectGameMenu");
-                }
-
-                if (ImGui.BeginPopup("SelectGameMenu"))
-                {
-                    for (var i = 0; i < this.processesInfo.Count; i++)
-                    {
-                        var foreground = GetForegroundWindow() == this.processesInfo[i].MainWindowHandle;
-                        if (ImGui.RadioButton($"{i} - PathOfExile - Focused: {foreground}", i == this.clientSelected))
-                        {
-                            this.clientSelected = i;
-                        }
-                    }
-
-                    ImGui.BeginDisabled(this.Address == IntPtr.Zero);
-                    if (ImGui.Button("Done"))
-                    {
-                        this.HideSelectGameMenu();
-                        ImGui.CloseCurrentPopup();
-                    }
-
-                    ImGui.EndDisabled();
-                    ImGui.SameLine();
-                    if (ImGui.Button("Retry or Delay Selection"))
-                    {
-                        this.HideSelectGameMenu();
-                        ImGui.CloseCurrentPopup();
-                        this.closeForcefully = true;
-                    }
-
-                    ImGui.EndPopup();
-                }
-            }
-        }
-
-        private void HideSelectGameMenu()
-        {
-            this.clientSelected = -1;
-            this.processesInfo.Clear();
-            this.showSelectGameMenu = false;
-        }
-
-        private void ShowSelectGameMenu()
-        {
-            this.showSelectGameMenu = true;
-        }
-
-        /// <summary>
-        ///     Monitors the game process for changes.
-        /// </summary>
-        /// <returns>co-routine IWait.</returns>
-        private IEnumerator<Wait> Monitor()
-        {
-            while (true)
-            {
-                // Have to check MainWindowHandle because
-                // sometime HasExited returns false even when game isn't running..
-                if (this.Information.HasExited ||
-                    this.Information.MainWindowHandle.ToInt64() <= 0x00 ||
-                    this.closeForcefully)
-                {
-                    this.closeForcefully = false;
-                    this.Close();
-                    break;
-                }
-
-                this.UpdateIsForeground();
-                this.UpdateWindowRectangle();
-
-                yield return new Wait(1d);
-            }
-        }
-
-        /// <summary>
-        ///     Finds the static addresses in the GameProcess based on the
-        ///     GameOffsets.StaticOffsetsPatterns file.
-        /// </summary>
-        /// <returns>co-routine IWait.</returns>
-        private IEnumerator<Wait> FindStaticAddresses()
-        {
-            while (true)
-            {
-                yield return new Wait(GameHelperEvents.OnOpened);
-                var baseAddress = this.Address;
-                if (baseAddress == IntPtr.Zero)
-                {
-                    continue;
-                }
-
-                var procSize = this.Information.MainModule.ModuleMemorySize;
-                var patternsInfo = PatternFinder.Find(this.Handle, baseAddress, procSize);
-                foreach (var patternInfo in patternsInfo)
-                {
-                    var offsetDataValue = this.Handle.ReadMemory<int>(baseAddress + patternInfo.Value);
-                    var address = baseAddress + patternInfo.Value + offsetDataValue + 0x04;
-                    this.StaticAddresses[patternInfo.Key] = address;
-                }
-
-                CoroutineHandler.RaiseEvent(this.OnStaticAddressFound);
-            }
-        }
-
-        /// <summary>
-        ///     Opens the handle for the game process.
-        /// </summary>
-        private bool Open()
-        {
-            this.Handle = new SafeMemoryHandle(this.Information.Id);
-            if (this.Handle.IsInvalid)
-            {
-                return false;
+                this.StaticAddresses[key] = baseAddress + offset + displacement + sizeof(int);
             }
 
-            Core.CoroutinesRegistrar.Add(CoroutineHandler.Start(
-                this.Monitor(), "[GameProcess] Monitoring Game Process"));
-            CoroutineHandler.RaiseEvent(GameHelperEvents.OnOpened);
-            return true;
+            CoroutineHandler.RaiseEvent(this.OnStaticAddressFound);
         }
 
         /// <summary>

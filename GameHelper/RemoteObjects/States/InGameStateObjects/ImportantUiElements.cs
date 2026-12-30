@@ -1,4 +1,4 @@
-﻿// <copyright file="ImportantUiElements.cs" company="None">
+// <copyright file="ImportantUiElements.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -7,7 +7,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using System;
     using System.Collections.Generic;
     using System.Diagnostics;
-    using System.Threading.Tasks;
     using Coroutine;
     using CoroutineEvents;
     using GameHelper.Cache;
@@ -15,7 +14,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using GameOffsets.Natives;
     using GameOffsets.Objects.States.InGameState;
     using GameOffsets.Objects.UiElement;
-    using ImGuiNET;
     using RemoteEnums;
     using UiElement;
 
@@ -38,7 +36,9 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         private readonly Stopwatch auguryLookup = Stopwatch.StartNew();
         private IntPtr auguryWindowAddress;
         private readonly Dictionary<IntPtr, IntPtr> itemLabels = new();
-        private int itemLabelsFrame = -1;
+        private long itemLabelsFrame = -1;
+        private bool itemLabelsComplete;
+        private LabelListHeader? itemLabelHeader;
 
         /// <summary>
         ///     Passive skill tree node Parent UI element.
@@ -105,6 +105,27 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         /// <summary>Gets the cards in the player's hand from left to right.</summary>
         public List<AuguryCardUiElement> AuguryHandCards { get; private set; } = new();
 
+        internal UiElementBase Element(nint address) => new(address, this.rootCache);
+
+        /// <summary>True when the current frame has a structurally complete label list, including an empty one.</summary>
+        public bool ItemLabelListComplete
+        {
+            get
+            {
+                this.EnsureItemLabels();
+                return this.itemLabelsComplete;
+            }
+        }
+
+        private void EnsureItemLabels()
+        {
+            if (Core.FrameId == this.itemLabelsFrame) return;
+            this.itemLabelsFrame = Core.FrameId;
+            this.itemLabelsComplete = false;
+            this.itemLabelHeader = null;
+            this.itemLabelsComplete = this.ReadItemLabels();
+        }
+
         /// <summary>
         ///     Looks up the ground label for an item, reading the label list at most once per frame.
         /// </summary>
@@ -114,13 +135,9 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         public bool TryGetItemLabel(IntPtr entityAddress, out UiElementBase label)
         {
             label = null;
-            if (ImGui.GetFrameCount() != this.itemLabelsFrame)
-            {
-                this.itemLabelsFrame = ImGui.GetFrameCount();
-                this.ReadItemLabels();
-            }
+            this.EnsureItemLabels();
 
-            if (!this.itemLabels.TryGetValue(entityAddress, out var labelAddress))
+            if (!this.itemLabels.TryGetValue(entityAddress, out var labelAddress) || labelAddress == IntPtr.Zero)
             {
                 return false;
             }
@@ -137,28 +154,15 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
         }
 
-        internal override void ToImGui()
-        {
-            this.displayParentsCache();
-            base.ToImGui();
-            ImGui.Text($"Passive Skill Tree Panel Visible: {this.passiveskilltreenodes.IsVisible}");
-            ImGui.Text($"Total Skill Tree Nodes: {this.SkillTreeNodesUiElements.Count}");
-            if (ImGui.TreeNode("Skill Tree Nodes"))
-            {
-                for (var i = 0; i < this.SkillTreeNodesUiElements.Count; i++)
-                {
-                    var skillId = this.SkillTreeNodesUiElements[i].SkillGraphId;
-                    ImGuiHelper.DisplayTextAndCopyOnClick($"index: {i}, skillId: {skillId}", $"{skillId}");
-                    ImGui.GetForegroundDrawList().AddText(this.SkillTreeNodesUiElements[i].Postion, 0xFF0000FF, $"{i}");
-                }
-
-                ImGui.TreePop();
-            }
-        }
-
         /// <inheritdoc />
         protected override void CleanUpData()
         {
+            this.itemLabels.Clear();
+            this.itemLabelsFrame = -1;
+            this.itemLabelsComplete = false;
+            this.itemLabelHeader = null;
+            this.rootCache.Clear();
+            this.passiveSkillTreeCache.Clear();
             this.passiveskilltreenodes.Address = IntPtr.Zero;
             this.MiniMap.Address = IntPtr.Zero;
             this.LargeMap.Address = IntPtr.Zero;
@@ -200,30 +204,71 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             this.UpdateAuguryWindow();
         }
 
-        private void ReadItemLabels()
+        private bool ReadItemLabels()
         {
-            this.itemLabels.Clear();
-            if (this.Address == IntPtr.Zero)
-            {
-                return;
-            }
-
             var reader = Core.Process.Handle;
-            var labelRoot = reader.ReadMemory<ItemLabelsUiOffsets>(
-                Core.GHSettings.IsTaiwanClient ? this.Address - 0x08 : this.Address).LabelRoot;
-            var labels = labelRoot == IntPtr.Zero ? default : reader.ReadMemory<ItemLabelRootOffsets>(labelRoot).Labels;
-            if (labels.Head == IntPtr.Zero || labels.Size is <= 0 or > 20_000)
+            var address = Core.GHSettings.IsTaiwanClient ? this.Address - 0x08 : this.Address;
+
+            LabelListHeader? ReadHeader()
             {
-                return;
+                if (reader == null || address <= 0 || !reader.TryReadMemory(address, out ItemLabelsUiOffsets ui) ||
+                    !reader.TryReadMemory(ui.LabelRoot, out ItemLabelRootOffsets root) ||
+                    !reader.TryReadMemory(root.Labels.Head, out StdListNode head))
+                    return null;
+                return this.itemLabelHeader = new(ui.LabelRoot, root.Labels.Head, root.Labels.Size, head.Next, head.Previous);
             }
 
-            var next = reader.ReadMemory<StdListNode>(labels.Head).Next;
-            for (var i = 0; i < labels.Size && next != labels.Head && next != IntPtr.Zero; i++)
+            return TryReadLabelList(this.itemLabels, ReadHeader, nodeAddress =>
+                reader.TryReadMemory(nodeAddress, out StdListNode<LabelOnGroundStruct> node) ? node : null);
+        }
+
+        internal bool MatchesItemLabel(LabelListHeader header, nint entity, nint label) =>
+            this.ItemLabelListComplete && this.itemLabelHeader == header &&
+            this.itemLabels.TryGetValue(entity, out var current) && current == label;
+
+        internal readonly record struct LabelListHeader(nint Root, nint Head, int Count, nint First, nint Last);
+
+        internal static bool TryReadLabelList(Dictionary<nint, nint> destination, Func<LabelListHeader?> readHeader,
+            Func<nint, StdListNode<LabelOnGroundStruct>?> readNode)
+        {
+            destination.Clear();
+            if (readHeader() is not { } header || header.Root <= 0 || header.Head <= 0 ||
+                header.Count is < 0 or > 20_000)
+                return false;
+
+            // Build both directions privately. A tombstone or duplicate can disqualify
+            // a related mapping without discarding unrelated labels in a sound list.
+            var byEntity = new Dictionary<nint, nint>();
+            var byLabel = new Dictionary<nint, nint>();
+            var visited = new HashSet<nint>();
+            var previous = header.Head;
+            var next = header.First;
+            for (var i = 0; i < header.Count; i++)
             {
-                var node = reader.ReadMemory<StdListNode<LabelOnGroundStruct>>(next);
-                this.itemLabels[node.Data.Entity] = node.Data.Label;
+                if (next <= 0 || next == header.Head || !visited.Add(next) ||
+                    readNode(next) is not { } node || node.Previous != previous)
+                    return false;
+
+                var entity = node.Data.Entity;
+                var label = node.Data.Label;
+                if (entity > 0 && !byEntity.TryAdd(entity, label))
+                    byEntity[entity] = 0;
+                if (label > 0 && !byLabel.TryAdd(label, entity))
+                    byLabel[label] = 0;
+                previous = next;
                 next = node.Next;
             }
+
+            if (next != header.Head || previous != header.Last || readHeader() != header)
+                return false;
+
+            foreach (var (entity, label) in byEntity)
+            {
+                if (label > 0 && byLabel[label] == entity)
+                    destination.Add(entity, label);
+            }
+
+            return true;
         }
 
         private void UpdateAuguryWindow()
@@ -391,10 +436,11 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
             else
             {
-                Parallel.For(0, this.SkillTreeNodesUiElements.Count, (i) =>
+                // Each refresh can add ancestors to the same passive skill tree cache.
+                foreach (var node in this.SkillTreeNodesUiElements)
                 {
-                    this.SkillTreeNodesUiElements[i].Address = this.SkillTreeNodesUiElements[i].Address;
-                });
+                    node.Address = node.Address;
+                }
             }
         }
 
@@ -417,12 +463,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
         }
 
-        private void displayParentsCache()
-        {
-            this.rootCache.ToImGui();
-            this.passiveSkillTreeCache.ToImGui();
-        }
-
         private void UpdateParentsCache()
         {
             this.rootCache.UpdateAllParentsParallel();
@@ -439,9 +479,13 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 {
                     // sending false because "true" use-case is handled
                     // by UpdateData function when address actually gets changed.
-                    this.UpdateData(false);
+                    ReaderSession.Updates.Refresh(this, this.UpdateData);
                 }
             }
         }
+
+        internal UiElementParents RootCache => this.rootCache;
+        internal UiElementParents PassiveSkillTreeCache => this.passiveSkillTreeCache;
+        internal bool PassiveTreeVisible => this.passiveskilltreenodes.IsVisible;
     }
 }

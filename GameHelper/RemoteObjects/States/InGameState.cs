@@ -1,4 +1,4 @@
-﻿// <copyright file="InGameState.cs" company="None">
+// <copyright file="InGameState.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -46,13 +46,6 @@ namespace GameHelper.RemoteObjects.States
         public ImportantUiElements GameUi { get; } = new(IntPtr.Zero);
 
         /// <inheritdoc />
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGuiHelper.IntPtrToImGui("UiRoot", this.uiRootAddress);
-        }
-
-        /// <inheritdoc />
         protected override void CleanUpData()
         {
             this.CurrentAreaInstance.Address = IntPtr.Zero;
@@ -64,6 +57,12 @@ namespace GameHelper.RemoteObjects.States
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
+            if (Core.States.GameCurrentState != RemoteEnums.GameStateTypes.InGameState ||
+                Core.States.AreaLoading.IsLoading)
+            {
+                this.CleanUpData();
+                return;
+            }
             var reader = Core.Process.Handle;
             var data = reader.ReadMemory<InGameStateOffset>(this.Address);
             this.uiRootAddress = data.UiRootPtr;
@@ -80,9 +79,11 @@ namespace GameHelper.RemoteObjects.States
                 yield return new Wait(GameHelperEvents.PerFrameDataUpdate);
                 if (this.Address != IntPtr.Zero)
                 {
-                    this.UpdateData(false);
+                    ReaderSession.Updates.Refresh(this, this.UpdateData);
                 }
             }
         }
+
+        internal IntPtr UiRootAddress => this.uiRootAddress;
     }
 }

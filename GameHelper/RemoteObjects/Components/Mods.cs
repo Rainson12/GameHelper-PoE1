@@ -26,6 +26,9 @@ namespace GameHelper.RemoteObjects.Components
         /// </summary>
         public Rarity Rarity { get; private set; } = Rarity.Normal;
 
+        /// <summary>True when all modifier containers, rows and identifiers were read.</summary>
+        public bool IsComplete { get; private set; }
+
         /// <summary>
         ///     Gets the mods and their values of the entity.
         ///     If a mod doesn't have a value, it will be represented by
@@ -37,18 +40,6 @@ namespace GameHelper.RemoteObjects.Components
             EnchantMods = new(),
             HellscapeMods = new();
 
-        /// <summary>
-        ///     Converts the <see cref="Mods" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ObjectMagicProperties.ModsToImGui("ImplicitMods", this.ImplicitMods);
-            ObjectMagicProperties.ModsToImGui("ExplicitMods", this.ExplicitMods);
-            ObjectMagicProperties.ModsToImGui("EnchantMods", this.EnchantMods);
-            ObjectMagicProperties.ModsToImGui("HellscapeMods", this.HellscapeMods);
-        }
-
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
         {
@@ -57,13 +48,30 @@ namespace GameHelper.RemoteObjects.Components
             this.OwnerEntityAddress = data.Header.EntityPtr;
             this.Rarity = (Rarity)data.Details0.Rarity;
 
-            if (hasAddressChanged)
+            this.ImplicitMods.Clear();
+            this.ExplicitMods.Clear();
+            this.EnchantMods.Clear();
+            this.HellscapeMods.Clear();
+            this.IsComplete = this.OwnerEntityAddress != IntPtr.Zero;
+            Add(this.ImplicitMods, data.Details0.Mods.ImplicitMods);
+            Add(this.ExplicitMods, data.Details0.Mods.ExplicitMods);
+            Add(this.EnchantMods, data.Details0.Mods.EnchantMods);
+            Add(this.HellscapeMods, data.Details0.Mods.HellscapeMods);
+            Add(this.HellscapeMods, data.Details0.Mods.CrucibleMods);
+
+            void Add(List<(string name, (float, float) values)> target, GameOffsets.Natives.StdVector vector)
             {
-                ObjectMagicProperties.AddToMods(this.ImplicitMods, reader.ReadStdVector<ModArrayStruct>(data.Details0.Mods.ImplicitMods));
-                ObjectMagicProperties.AddToMods(this.ExplicitMods, reader.ReadStdVector<ModArrayStruct>(data.Details0.Mods.ExplicitMods));
-                ObjectMagicProperties.AddToMods(this.EnchantMods, reader.ReadStdVector<ModArrayStruct>(data.Details0.Mods.EnchantMods));
-                ObjectMagicProperties.AddToMods(this.HellscapeMods, reader.ReadStdVector<ModArrayStruct>(data.Details0.Mods.HellscapeMods));
-                ObjectMagicProperties.AddToMods(this.HellscapeMods, reader.ReadStdVector<ModArrayStruct>(data.Details0.Mods.CrucibleMods));
+                var bytes = vector.Last - vector.First;
+                var size = System.Runtime.CompilerServices.Unsafe.SizeOf<ModArrayStruct>();
+                if (vector.First < 0 || bytes < 0 || bytes > 128 * size || bytes % size != 0 || vector.Last > vector.End)
+                {
+                    this.IsComplete = false;
+                    return;
+                }
+
+                var count = target.Count;
+                ObjectMagicProperties.AddToMods(target, reader.ReadStdVector<ModArrayStruct>(vector));
+                this.IsComplete &= target.Count - count == bytes / size && target.TrueForAll(m => !string.IsNullOrEmpty(m.name));
             }
         }
     }

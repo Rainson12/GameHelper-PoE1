@@ -1,4 +1,4 @@
-﻿// <copyright file="WorldData.cs" company="None">
+// <copyright file="WorldData.cs" company="None">
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
@@ -12,7 +12,6 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
     using GameHelper.RemoteObjects.FilesStructures;
     using GameOffsets.Natives;
     using GameOffsets.Objects.States.InGameState;
-    using ImGuiNET;
 
     /// <summary>
     ///     Points to InGameState -> WorldData object.
@@ -23,7 +22,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         /// <summary>
         ///     Gets the World to Screen Matrix.
         /// </summary>
-        private Matrix4x4 worldToScreenMatrix = Matrix4x4.Identity;
+        public Matrix4x4 Projection { get; private set; } = Matrix4x4.Identity;
 
         /// <summary>
         ///     Gets the Area Details.
@@ -53,7 +52,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
 
             Vector4 temp0 = new(worldPosition.X, worldPosition.Y, height, 1.0f);
-            temp0 = Vector4.Transform(temp0, this.worldToScreenMatrix);
+            temp0 = Vector4.Transform(temp0, this.Projection);
             temp0 /= temp0.W;
             result.X = (temp0.X + 1.0f) * (Core.Process.WindowArea.Width / 2.0f);
             result.Y = (1.0f - temp0.Y) * (Core.Process.WindowArea.Height / 2.0f);
@@ -75,7 +74,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
             }
 
             Vector4 temp0 = new(worldPosition.X, worldPosition.Y, height, 1.0f);
-            temp0 = Vector4.Transform(temp0, this.worldToScreenMatrix);
+            temp0 = Vector4.Transform(temp0, this.Projection);
             temp0 /= temp0.W;
             result.X = (temp0.X + 1.0f) * (Core.Process.WindowArea.Width / 2.0f);
             result.Y = (1.0f - temp0.Y) * (Core.Process.WindowArea.Height / 2.0f);
@@ -93,29 +92,12 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 this.OnPerFrame(), "[AreaInstance] Update World Data"));
         }
 
-        /// <summary>
-        ///     Converts the <see cref="WorldData" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            if (ImGui.TreeNode("WindowToScreenMatrix"))
-            {
-                var d = this.worldToScreenMatrix;
-                ImGui.Text($"{d.M11:0.00}\t{d.M12:0.00}\t{d.M13:0.00}\t{d.M14:0.00}");
-                ImGui.Text($"{d.M21:0.00}\t{d.M22:0.00}\t{d.M23:0.00}\t{d.M24:0.00}");
-                ImGui.Text($"{d.M31:0.00}\t{d.M32:0.00}\t{d.M33:0.00}\t{d.M34:0.00}");
-                ImGui.Text($"{d.M41:0.00}\t{d.M42:0.00}\t{d.M43:0.00}\t{d.M44:0.00}");
-                ImGui.TreePop();
-            }
-        }
-
         /// <inheritdoc />
         protected override void CleanUpData()
         {
             this.areaDetailsPtrCache = IntPtr.Zero;
             this.AreaDetails.Address = IntPtr.Zero;
-            this.worldToScreenMatrix = Matrix4x4.Identity;
+            this.Projection = Matrix4x4.Identity;
         }
 
         /// <inheritdoc />
@@ -123,14 +105,14 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
         {
             var reader = Core.Process.Handle;
             var data = reader.ReadMemory<WorldDataOffset>(this.Address);
-            if (this.areaDetailsPtrCache != data.WorldAreaDetailsPtr)
+            if (this.areaDetailsPtrCache != data.WorldAreaDetailsPtr || this.AreaDetails.Address == IntPtr.Zero)
             {
                 var areaInfo = reader.ReadMemory<WorldAreaDetailsStruct>(data.WorldAreaDetailsPtr);
                 this.AreaDetails.Address = areaInfo.WorldAreaDetailsRowPtr;
                 this.areaDetailsPtrCache = data.WorldAreaDetailsPtr;
             }
 
-            this.worldToScreenMatrix = data.CameraStructurePtr.WorldToScreenMatrix;
+            this.Projection = data.CameraStructurePtr.WorldToScreenMatrix;
         }
 
         private IEnumerator<Wait> OnPerFrame()
@@ -140,7 +122,7 @@ namespace GameHelper.RemoteObjects.States.InGameStateObjects
                 yield return new Wait(GameHelperEvents.PostPerFrameDataUpdate);
                 if (this.Address != IntPtr.Zero)
                 {
-                    this.UpdateData(false);
+                    ReaderSession.Updates.Refresh(this, this.UpdateData);
                 }
             }
         }

@@ -6,7 +6,6 @@ namespace GameHelper.RemoteObjects.Components
 {
     using System;
     using GameOffsets.Objects.Components;
-    using ImGuiNET;
 
     /// <summary>
     ///     The <see cref="Chest" /> component in the entity.
@@ -24,15 +23,6 @@ namespace GameHelper.RemoteObjects.Components
         ///     Gets the name of the player.
         /// </summary>
         public string Name { get; private set; }
-
-        /// <summary>
-        ///     Converts the <see cref="Player" /> class data to ImGui.
-        /// </summary>
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Player Name: {this.Name}");
-        }
 
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)

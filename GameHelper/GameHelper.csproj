@@ -25,7 +25,9 @@
   <ItemGroup>
     <PackageReference Include="Coroutine" Version="2.1.5" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <PackageReference Include="ProcessMemoryUtilities.Net" Version="1.3.4" />
+    <Compile Remove="GameProcess.cs;Settings\ReaderSettings.cs;Cache\**\*.cs;CoroutineEvents\**\*.cs;
+                     RemoteEnums\**\*.cs;RemoteObjects\**\*.cs;Utils\MathHelper.cs;Utils\PatternFinder.cs;Utils\SafeMemoryHandle.cs" />
+    <ProjectReference Include="..\GameHelper.Reader\GameHelper.Reader.csproj" />
   </ItemGroup>
 
   <ItemGroup>

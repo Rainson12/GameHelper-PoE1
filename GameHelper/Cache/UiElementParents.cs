@@ -2,7 +2,6 @@
 // Copyright (c) None. All rights reserved.
 // </copyright>
 
-
 namespace GameHelper.Cache
 {
     using System;
@@ -10,9 +9,7 @@ namespace GameHelper.Cache
     using Coroutine;
     using GameHelper.RemoteObjects.UiElement;
     using GameHelper.CoroutineEvents;
-    using ImGuiNET;
     using GameHelper.RemoteEnums;
-    using System.Threading.Tasks;
 
     internal class UiElementParents
     {
@@ -20,6 +17,7 @@ namespace GameHelper.Cache
         private readonly GameStateTypes ownerState1;
         private readonly GameStateTypes ownerState2;
         private readonly Dictionary<IntPtr, UiElementBase> cache;
+        private readonly List<KeyValuePair<IntPtr, UiElementBase>> refreshBatch = new();
 
         /// <summary>
         ///     Initializes a new instance of the <see cref="UiElementParents" /> class.
@@ -80,38 +78,30 @@ namespace GameHelper.Cache
 
         public void UpdateAllParentsParallel()
         {
-            Parallel.ForEach(this.cache, (data) =>
+            // Keep the existing UI explorer entry point. Setting Address can discover and
+            // insert new parents, so refresh a snapshot on the reader's owner thread.
+            this.refreshBatch.AddRange(this.cache);
+            try
             {
-                try
+                foreach (var data in this.refreshBatch)
                 {
-                    data.Value.Address = data.Key;
+                    try
+                    {
+                        data.Value.Address = data.Key;
+                    }
+                    catch (Exception e)
+                    {
+                        Console.WriteLine($"Failed to update the UiElement Parent in the cache. 0x{data.Key.ToInt64():X} due to {e}");
+                    }
                 }
-                catch (Exception e)
-                {
-                    Console.WriteLine($"Failed to update the UiElement Parent in the cache. 0x{data.Key.ToInt64():X} due to {e}");
-                }
-            });
+            }
+            finally
+            {
+                this.refreshBatch.Clear();
+            }
         }
 
         public void Clear() => this.cache.Clear();
-
-        public void ToImGui()
-        {
-            ImGui.Text($"Total Size: {this.cache.Count}");
-            if (ImGui.TreeNode("Parent UiElements"))
-            {
-                foreach (var (key, value) in this.cache)
-                {
-                    if (ImGui.TreeNode($"0x{key.ToInt64():X}"))
-                    {
-                        value.ToImGui();
-                        ImGui.TreePop();
-                    }
-                }
-
-                ImGui.TreePop();
-            }
-        }
 
         private IEnumerable<Wait> OnGameClose()
         {
@@ -134,5 +124,7 @@ namespace GameHelper.Cache
                 }
             }
         }
+
+        internal IReadOnlyDictionary<IntPtr, UiElementBase> Entries => this.cache;
     }
 }

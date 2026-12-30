@@ -9,7 +9,6 @@ namespace GameHelper.Cache
     using Coroutine;
     using GameHelper.RemoteObjects.States.InGameStateObjects;
     using GameOffsets.Objects.States.InGameState;
-    using ImGuiNET;
 
     /// <summary>
     ///     The purpose of this class is to solve the disappearing entity problem.
@@ -38,6 +37,7 @@ namespace GameHelper.Cache
         private readonly ConcurrentDictionary<EntityNodeKey, Entity> entities;
         private bool isActivated;
         private bool isCleanUpTriggered;
+        private int generation;
 
         /// <summary>
         ///     Initializes a new instance of the <see cref="DisappearingEntity" /> class.
@@ -102,20 +102,9 @@ namespace GameHelper.Cache
         internal void Clear()
         {
             this.isActivated = false;
+            this.isCleanUpTriggered = false;
+            this.generation++;
             this.cache.Clear();
-        }
-
-        /// <summary>
-        ///     Draws a widget for this class.
-        /// </summary>
-        internal void ToImGui()
-        {
-            if (ImGui.TreeNode(this.name))
-            {
-                ImGui.Text($"Is Activated: {this.isActivated}");
-                ImGui.Text($"Total Entities: {this.cache.Count}");
-                ImGui.TreePop();
-            }
         }
 
         /// <summary>
@@ -156,8 +145,14 @@ namespace GameHelper.Cache
 
             if (!this.isActivated && !this.cache.IsEmpty)
             {
+                var scheduledGeneration = this.generation;
                 CoroutineHandler.InvokeLater(new Wait(0.5d), () =>
                 {
+                    if (this.generation != scheduledGeneration)
+                    {
+                        return;
+                    }
+
                     foreach (var dE in this.cache)
                     {
                         this.entities.TryRemove(dE.Key, out var _);
@@ -170,5 +165,9 @@ namespace GameHelper.Cache
                 this.isCleanUpTriggered = true;
             }
         }
+
+        internal string Name => this.name;
+        internal bool IsActivated => this.isActivated;
+        internal int CachedCount => this.cache.Count;
     }
 }

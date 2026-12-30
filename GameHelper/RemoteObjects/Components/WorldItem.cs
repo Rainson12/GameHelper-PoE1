@@ -5,7 +5,6 @@ namespace GameHelper.RemoteObjects.Components
     using GameHelper.RemoteEnums;
     using GameOffsets.Objects.Components;
     using GameOffsets.Objects.States.InGameState;
-    using ImGuiNET;
 
     /// <summary>
     ///     Describes the item entity referenced by an object on the ground.
@@ -33,16 +32,6 @@ namespace GameHelper.RemoteObjects.Components
         /// <summary>Reads the world item component at the given address.</summary>
         public WorldItem(IntPtr address)
             : base(address) { }
-
-        internal override void ToImGui()
-        {
-            base.ToImGui();
-            ImGui.Text($"Item: {this.ItemPath}");
-            ImGui.Text($"Art: {this.ArtPath}");
-            ImGui.Text($"Visual: {this.VisualId}");
-            ImGui.Text($"Rarity: {this.Rarity}");
-            ImGui.Text($"Largest link: {this.LargestLink}");
-        }
 
         /// <inheritdoc />
         protected override void UpdateData(bool hasAddressChanged)
@@ -102,7 +91,7 @@ namespace GameHelper.RemoteObjects.Components
                         var count = groups.Last.ToInt64() - groups.First.ToInt64();
                         if (count > 0 && count <= 6)
                         {
-                            this.LargestLink = reader.ReadMemoryArray<byte>(groups.First, (int)count).Max();
+                            this.LargestLink = reader.ReadMemoryArray<byte>(groups.First, (int)count).DefaultIfEmpty().Max();
                         }
 
                         break;
