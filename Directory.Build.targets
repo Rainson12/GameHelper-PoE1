@@ -1,0 +1,9 @@
+<Project>
+  <!-- The Windows runtime pack also includes a large native Skia symbol file. -->
+  <Target Name="ExcludeSkiaNativeSymbols" BeforeTargets="ResolveLockFileCopyLocalFiles">
+    <ItemGroup>
+      <NativeCopyLocalItems Remove="@(NativeCopyLocalItems)"
+        Condition="'%(NativeCopyLocalItems.Filename)%(NativeCopyLocalItems.Extension)' == 'libSkiaSharp.pdb'" />
+    </ItemGroup>
+  </Target>
+</Project>

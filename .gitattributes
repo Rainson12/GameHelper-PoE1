@@ -1,0 +1,5 @@
+# These files are copied verbatim into the distribution or embedded in the apphosts.
+*.manifest text eol=lf
+AutoHotKeyTrigger/StatusEffectGroup.json text eol=lf
+Distribution/README.md text eol=lf
+Distribution/VERSION.txt -text

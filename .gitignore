@@ -1,0 +1,26 @@
+# Local builds and editor state
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+*.pdb
+*.exe
+*.dll
+*.zip
+TestResults/
+
+# Runtime data and private credentials
+configs/
+*.log
+imgui.ini
+GITHUB_TOKEN
+.env
+.env.*
+*.dmp
+*.pfx
+
+# Preserve Win32 sources if a parent ignore file excludes Win32 build output.
+!/ThirdParty/ClickableTransparentOverlay/Win32/

@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ImGuiNetVersion>1.91.6.1</ImGuiNetVersion>
+    <SkiaSharpVersion>4.159.0</SkiaSharpVersion>
+  </PropertyGroup>
+</Project>
